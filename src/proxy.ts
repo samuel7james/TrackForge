@@ -18,6 +18,12 @@ export function proxy(request: NextRequest) {
     maxAge: ONE_YEAR_SECONDS,
     sameSite: "lax",
     path: "/",
+    // Only ever read server-side (Route Handlers / Server Components), never
+    // via document.cookie -- so HttpOnly costs nothing and keeps the id out
+    // of reach of injected script. Secure in production so it never rides
+    // over plain http; left off in dev, which is http://localhost.
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
   });
   return response;
 }
