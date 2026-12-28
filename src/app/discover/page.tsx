@@ -20,7 +20,10 @@ function isSort(value: string | undefined): value is Sort {
 export default async function DiscoverPage({ searchParams }: DiscoverPageProps) {
   const { sort: rawSort, q } = await searchParams;
   const sort = isSort(rawSort) ? rawSort : "new";
-  const query = (q ?? "").trim();
+  // Strip control characters (notably the NUL byte) before the query reaches
+  // Postgres -- an unsanitized %00 in ?q= made the text search throw
+  // "invalid byte sequence for encoding UTF8" and 500 the page.
+  const query = (q ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim();
 
   const orderBy: Prisma.TrackOrderByWithRelationInput =
     sort === "played"
