@@ -44,7 +44,12 @@ test("a freshly minted session verifies", () => {
 
 test("a tampered or malformed cookie does not verify", () => {
   const { token } = createAdminSessionToken();
-  assert.equal(verifyAdminSessionToken(token.slice(0, -1) + "0"), false);
+  // Flip the last signature character to one that is guaranteed different --
+  // appending a fixed char would be a no-op whenever the signature already
+  // ended in that char (~1/16 of runs), leaving the token unchanged and
+  // making this assertion flaky.
+  const tampered = token.slice(0, -1) + (token.at(-1) === "0" ? "1" : "0");
+  assert.equal(verifyAdminSessionToken(tampered), false);
   assert.equal(verifyAdminSessionToken("garbage"), false);
   assert.equal(verifyAdminSessionToken(""), false);
   assert.equal(verifyAdminSessionToken(null), false);
