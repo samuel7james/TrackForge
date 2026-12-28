@@ -8,7 +8,7 @@
 import * as THREE from "three";
 import { toast } from "sonner";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
-import { LightProbeGrid } from "three/examples/jsm/lighting/LightProbeGrid.js";
+import { LightProbeGridWebGL } from "three/examples/jsm/lighting/LightProbeGridWebGL.js";
 import {
   createWorldSettings,
   createWorld,
@@ -328,7 +328,7 @@ export async function createEngine(options: EngineOptions): Promise<EngineHandle
   // mobile GPU before the very first frame -- a coarser grid at a smaller
   // cubemap resolution cuts that load-time cost substantially for a lighting
   // difference that's subtle even on desktop.
-  const probes = new LightProbeGrid(
+  const probes = new LightProbeGridWebGL(
     hw * 2,
     probeHeight,
     hd * 2,
