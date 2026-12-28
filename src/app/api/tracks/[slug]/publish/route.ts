@@ -3,10 +3,16 @@ import { prisma } from "@/lib/prisma";
 import { safeParseTrackDocument } from "@/modules/track-format/validate";
 import { DEFAULT_TRACK_NAME } from "@/modules/track-format/schema";
 import { isAdminSessionValid } from "@/lib/admin-auth";
+import { timingSafeStringEqual } from "@/lib/timing-safe-compare";
+import { checkRateLimit } from "@/lib/rate-limit";
+import { rateLimitKey } from "@/lib/client-ip";
 
 interface RouteContext {
   params: Promise<{ slug: string }>;
 }
+
+const RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const RATE_LIMIT_MAX = 30;
 
 // The one place "prevent invalid tracks from being published" (from the
 // project brief) is actually enforced -- the disabled Publish button
@@ -21,6 +27,14 @@ interface RouteContext {
 // reasonable follow-up, not attempted here.
 export async function POST(request: Request, { params }: RouteContext) {
   const { slug } = await params;
+  // Bound how fast editToken guesses can be thrown at this route. Unlike
+  // the PATCH route it had no limit at all, so it was the one unmetered
+  // place to grind the token. Keyed on the caller (slug as the local-dev
+  // fallback).
+  if (!checkRateLimit(rateLimitKey(request, "publish", slug), RATE_LIMIT_WINDOW_MS, RATE_LIMIT_MAX)) {
+    return NextResponse.json({ error: "Too many requests — slow down." }, { status: 429 });
+  }
+
   const isAdmin = await isAdminSessionValid();
   const editToken = request.headers.get("x-edit-token");
   if (!isAdmin && !editToken) {
@@ -31,7 +45,10 @@ export async function POST(request: Request, { params }: RouteContext) {
   if (!track) {
     return NextResponse.json({ error: "Track not found" }, { status: 404 });
   }
-  if (!isAdmin && track.editToken !== editToken) {
+  // Constant-time, matching the PATCH route -- a plain !== short-circuits on
+  // the first differing byte and leaks, through response timing, how much of
+  // the token was right.
+  if (!isAdmin && !timingSafeStringEqual(track.editToken, editToken ?? "")) {
     return NextResponse.json({ error: "Invalid edit token" }, { status: 403 });
   }
 
