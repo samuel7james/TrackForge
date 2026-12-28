@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Least privilege: the whole workflow only needs to read the repo. No job
+# here writes to the repo, comments, or touches deployments.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # CI-only, non-production values. The real admin credentials and signing
+  # secret live in Vercel, never in the repo or in Actions.
+  ADMIN_USERNAME: ci-admin
+  ADMIN_PASSWORD: ci-password-not-used-in-prod
+  ADMIN_SESSION_SECRET: ci0123456789abcdef0123456789abcdef
+  NEXT_PUBLIC_SITE_URL: http://localhost:3100
+
+jobs:
+  lint-test:
+    runs-on: ubuntu-latest
+    steps:
+      # Actions pinned to a commit SHA (not a moving tag) so a compromised
+      # or retagged release can't silently run in CI. Comments note the tag.
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npx tsc --noEmit
+      - run: npm test
+
+  build-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: trackforge
+          POSTGRES_PASSWORD: trackforge
+          POSTGRES_DB: trackforge
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U trackforge"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://trackforge:trackforge@localhost:5432/trackforge
+      DIRECT_URL: postgresql://trackforge:trackforge@localhost:5432/trackforge
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # `build` runs `prisma migrate deploy` against the service DB, then builds.
+      - run: npm run build
+      - name: Start server and run integration regression tests
+        run: |
+          npx next start -p 3100 &
+          SERVER_PID=$!
+          for i in $(seq 1 60); do
+            curl -sf -o /dev/null http://localhost:3100/ && break
+            sleep 1
+          done
+          BASE_URL=http://localhost:3100 node test/integration.mjs
+          STATUS=$?
+          kill $SERVER_PID 2>/dev/null || true
+          exit $STATUS
+
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Gate on new CRITICAL advisories in the production dependency tree.
+      # Known high advisories (the Prisma-CLI chain, see package.json
+      # "comments") are build-time only and tracked for a separate Prisma 8
+      # upgrade, so they don't fail CI here.
+      - name: Audit production dependencies (fail on critical)
+        run: npm audit --omit=dev --audit-level=critical
+      # Non-gating full report (dev included) for visibility in the log.
+      - name: Full advisory report (informational)
+        if: always()
+        run: npm audit || true
