@@ -23,6 +23,23 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "@prisma/client"
         update-types: ["version-update:semver-major"]
+      # eslint-config-next caps typescript below 6.1, and its bundled plugins
+      # (react, import, jsx-a11y) don't support eslint 10 yet.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "eslint"
+        update-types: ["version-update:semver-major"]
+      # Types should match the Node major CI runs, not the newest release.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # postprocessing 6.39 requires three < 0.188. Lift once it supports it.
+      - dependency-name: "three"
+        versions: [">=0.188.0"]
+      - dependency-name: "@types/three"
+        versions: [">=0.188.0"]
+      # The physics engine: a solver change can alter handling and make
+      # existing lap records unfair, so upgrade it by hand.
+      - dependency-name: "crashcat"
 
   # Keep the GitHub Actions (pinned to SHAs in the workflow) current, so a
   # pinned SHA doesn't quietly rot behind security releases.
