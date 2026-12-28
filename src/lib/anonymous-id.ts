@@ -17,6 +17,14 @@ export async function getOrCreateAnonymousId(name: string): Promise<string> {
   if (existing) return existing;
 
   const id = randomUUID();
-  store.set(name, id, { maxAge: ONE_YEAR_SECONDS, sameSite: "lax", path: "/" });
+  // Read only server-side, never via document.cookie, so HttpOnly is free
+  // hardening; Secure in production so it never travels over plain http.
+  store.set(name, id, {
+    maxAge: ONE_YEAR_SECONDS,
+    sameSite: "lax",
+    path: "/",
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+  });
   return id;
 }

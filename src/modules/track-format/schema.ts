@@ -22,6 +22,18 @@ const MAX_TAGS = 20;
 const MAX_TAG_LENGTH = 40;
 const MAX_ID = 100;
 const MAX_ISSUE_TEXT = 500;
+// Grid coordinates are bounded because the renderer (buildTrack and
+// computeTrackBounds in game-engine/track.ts) iterates the whole
+// minX..maxX x minZ..maxZ footprint: an extreme coordinate makes that loop
+// astronomically large and hangs/crashes the browser of every visitor who
+// plays the track. 1000 is already ~40x the widest real track's extent (the
+// largest on record is 26 cells), so this rejects abuse without rejecting
+// anything the editor can produce.
+const MAX_GRID_COORD = 1000;
+// createdAt/updatedAt are ISO-8601 strings (~24 chars). Before this they
+// were unbounded z.string(), so a hand-rolled POST could stuff megabytes
+// into them -- stored, versioned on every save, and served back on read.
+const MAX_TIMESTAMP = 40;
 
 export const vec3Schema = z.object({ x: z.number(), y: z.number(), z: z.number() });
 export type Vec3 = z.infer<typeof vec3Schema>;
@@ -80,8 +92,8 @@ export const metaSchema = z.object({
   tags: z.array(z.string().max(MAX_TAG_LENGTH)).max(MAX_TAGS).default([]),
   difficulty: difficultySchema,
   estimatedLapTimeMs: z.number().nullable(),
-  createdAt: z.string(),
-  updatedAt: z.string(),
+  createdAt: z.string().max(MAX_TIMESTAMP),
+  updatedAt: z.string().max(MAX_TIMESTAMP),
 });
 export type TrackMeta = z.infer<typeof metaSchema>;
 
@@ -107,8 +119,8 @@ const godotOrientSchema = z.union(GODOT_ORIENTS.map((o) => z.literal(o)) as [
 ]);
 
 export const cellSchema = z.tuple([
-  z.number().int(),
-  z.number().int(),
+  z.number().int().min(-MAX_GRID_COORD).max(MAX_GRID_COORD),
+  z.number().int().min(-MAX_GRID_COORD).max(MAX_GRID_COORD),
   z.enum(TYPE_NAMES as [PieceType, ...PieceType[]]),
   godotOrientSchema,
 ]);

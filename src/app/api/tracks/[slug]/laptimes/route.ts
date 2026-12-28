@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { getOrCreateAnonymousId, VIEWER_ID_COOKIE } from "@/lib/anonymous-id";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -110,25 +111,42 @@ export async function POST(request: Request, { params }: RouteContext) {
     );
   }
 
-  const existing = await prisma.lapRecord.findUnique({
+  const rounded = Math.round(timeMs);
+  let record = await prisma.lapRecord.findUnique({
     where: { trackId_viewerId: { trackId: track.id, viewerId } },
   });
 
   let isNewPersonalBest = false;
-  if (!existing) {
+  if (!record) {
+    try {
+      record = await prisma.lapRecord.create({
+        data: { trackId: track.id, viewerId, displayName, timeMs: rounded },
+      });
+      isNewPersonalBest = true;
+    } catch (error) {
+      // Two first-time submissions from the same browser raced on the
+      // (trackId,viewerId) unique row; the other won the create. Re-read it
+      // and fall through to the "update only if faster" path below, rather
+      // than surfacing an uncaught 500 (which also leaked a stack trace).
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        record = await prisma.lapRecord.findUnique({
+          where: { trackId_viewerId: { trackId: track.id, viewerId } },
+        });
+      } else {
+        throw error;
+      }
+    }
+  }
+
+  if (record && !isNewPersonalBest && rounded < record.timeMs) {
     isNewPersonalBest = true;
-    await prisma.lapRecord.create({
-      data: { trackId: track.id, viewerId, displayName, timeMs: Math.round(timeMs) },
-    });
-  } else if (timeMs < existing.timeMs) {
-    isNewPersonalBest = true;
-    await prisma.lapRecord.update({
-      where: { id: existing.id },
-      data: { displayName, timeMs: Math.round(timeMs) },
+    record = await prisma.lapRecord.update({
+      where: { id: record.id },
+      data: { displayName, timeMs: rounded },
     });
   }
 
-  const personalBestMs = isNewPersonalBest ? Math.round(timeMs) : existing!.timeMs;
+  const personalBestMs = record ? record.timeMs : rounded;
   const worldRecord = await prisma.lapRecord.aggregate({
     where: { trackId: track.id },
     _min: { timeMs: true },

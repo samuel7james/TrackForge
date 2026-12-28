@@ -1,0 +1,32 @@
+version: 2
+updates:
+  # npm dependencies. Security updates are delivered regardless of schedule;
+  # the weekly cadence is for routine version bumps. Grouped so a normal week
+  # is one or two PRs, not a dozen.
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      production-dependencies:
+        dependency-type: production
+      dev-dependencies:
+        dependency-type: development
+    ignore:
+      # Majors are handled deliberately (framework/ORM upgrades need manual
+      # validation against the 3D engine and the migration flow). Dependabot
+      # still raises security PRs for these regardless of this ignore.
+      - dependency-name: "next"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "prisma"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@prisma/client"
+        update-types: ["version-update:semver-major"]
+
+  # Keep the GitHub Actions (pinned to SHAs in the workflow) current, so a
+  # pinned SHA doesn't quietly rot behind security releases.
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly

@@ -50,7 +50,18 @@ const nextConfig: NextConfig = {
           // them elsewhere serves no one but a clickjacker overlaying
           // invisible controls (Publish, Delete) on top of the real page.
           { key: "X-Frame-Options", value: "DENY" },
-          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+          // Only directives that need no per-request nonce and can't blank
+          // the app are enforced here. Deliberately NO default-src/script-src:
+          // Next's inline bootstrap and the WebGL/worker/audio pipeline would
+          // need a nonce-based policy built and tested against the real bundle
+          // first (a wrong one fails as a blank page, not a console warning) --
+          // tracked as a follow-up, see SECURITY.md. object-src/base-uri/
+          // form-action are safe to enforce now: nothing here embeds plugins,
+          // rewrites <base>, or posts a form cross-origin.
+          {
+            key: "Content-Security-Policy",
+            value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'",
+          },
           // Stops a browser from second-guessing a declared Content-Type,
           // e.g. treating a stored track document as HTML and running it.
           { key: "X-Content-Type-Options", value: "nosniff" },
