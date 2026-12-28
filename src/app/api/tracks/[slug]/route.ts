@@ -5,6 +5,7 @@ import { computeTrackDifficulty } from "@/modules/track-format/auto-difficulty";
 import { isAdminSessionValid } from "@/lib/admin-auth";
 import { timingSafeStringEqual } from "@/lib/timing-safe-compare";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { rateLimitKey } from "@/lib/client-ip";
 import { DAILY_CHALLENGE_SLUG } from "@/lib/daily-challenge-slug";
 import { getOrCreateDailyChallenge } from "@/server/daily-challenge";
 
@@ -94,9 +95,6 @@ export async function GET(_request: Request, { params }: RouteContext) {
 // any track (not just their own) without ever holding its editToken.
 export async function PATCH(request: Request, { params }: RouteContext) {
   const { slug } = await params;
-  if (!checkRateLimit(`track-update:${slug}`, RATE_LIMIT_WINDOW_MS, RATE_LIMIT_MAX)) {
-    return NextResponse.json({ error: "Too many saves — slow down." }, { status: 429 });
-  }
 
   // The daily challenge is system-generated and system-owned: nobody, admin
   // included, edits it through here. Blocked because this route writes
@@ -128,7 +126,13 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     return NextResponse.json({ error: "Invalid track document" }, { status: 400 });
   }
   const difficulty = computeTrackDifficulty(parsed.data.track.cells);
-  const document = { ...parsed.data, meta: { ...parsed.data.meta, difficulty } };
+  // Force the embedded meta.slug to this row's real slug. The client sends
+  // the whole document, so meta.slug was attacker-controlled and could be
+  // set to another track's slug; nothing authoritative reads it (the row's
+  // own `slug` column is the source of truth), but keeping a document that
+  // claims to be a different track invites client-side confusion -- the
+  // localStorage edit-token key is slug-derived, for one. Pin it here.
+  const document = { ...parsed.data, meta: { ...parsed.data.meta, difficulty, slug } };
 
   const existing = await prisma.track.findUnique({
     where: { slug },
@@ -141,6 +145,18 @@ export async function PATCH(request: Request, { params }: RouteContext) {
   // response timing would leak how much of the token was correct.
   if (!isAdmin && !timingSafeStringEqual(existing.editToken, editToken ?? "")) {
     return NextResponse.json({ error: "Invalid edit token" }, { status: 403 });
+  }
+
+  // Rate-limit AFTER authorization, and key it on the caller (network
+  // address, slug as the local-dev fallback), not on the slug alone.
+  // Keyed on the public slug and checked before auth, as it was, a stranger
+  // who read the slug off the track's public page could spend the whole
+  // save budget with unauthenticated requests and lock the real owner out
+  // of saving -- a trivial denial of service. Now only an authorized editor
+  // can consume the budget, and two editors of different tracks never share
+  // one. The cap still bounds how fast one track can be written.
+  if (!checkRateLimit(rateLimitKey(request, `track-update:${slug}`, slug), RATE_LIMIT_WINDOW_MS, RATE_LIMIT_MAX)) {
+    return NextResponse.json({ error: "Too many saves — slow down." }, { status: 429 });
   }
 
   // A leaderboard reflects laps driven on a specific layout -- once the
