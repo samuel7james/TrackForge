@@ -5,7 +5,10 @@
 // delete -- so a moderated lap time or comment would still be sitting there
 // on the track page the moment an admin clicked through to check their own
 // work. A full navigation always reads current data.
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
+import { verifyAdminSessionToken, ADMIN_SESSION_COOKIE } from "@/lib/admin-auth";
 import { formatLapTime } from "@/modules/game-engine/lap-timer";
 import { DIFFICULTY_LABELS } from "@/modules/track/difficulty-labels";
 import { AdminTrackActions } from "./admin-track-actions";
@@ -28,6 +31,22 @@ function formatDate(date: Date): string {
 // search/filter, no pagination beyond a fixed cap -- not
 // needed at this scale yet.
 export default async function AdminDashboardPage() {
+  // Guard here, not only in the (dashboard) layout. A redirect() thrown
+  // from the layout does NOT stop this page's Server Component from
+  // executing: the layout and page render in parallel, so the queries
+  // below still ran and their results were serialized into the response's
+  // RSC payload (and into the body that accompanies the 307). A browser
+  // obeyed the redirect and showed the login screen, but a raw
+  // fetch/curl -- or a request carrying the RSC header -- received the
+  // full dashboard: every player name, viewerId, draft slug, comment and
+  // lap time. Throwing the redirect *before* any prisma call runs means an
+  // unauthenticated request fetches and serializes nothing. The layout
+  // guard stays as the user-facing redirect; this is the data boundary.
+  const token = (await cookies()).get(ADMIN_SESSION_COOKIE)?.value;
+  if (!verifyAdminSessionToken(token)) {
+    redirect("/admin/login");
+  }
+
   const [
     trackCount,
     publishedCount,
