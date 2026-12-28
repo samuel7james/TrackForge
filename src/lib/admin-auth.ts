@@ -10,26 +10,57 @@ import { timingSafeStringEqual } from "./timing-safe-compare";
 export const ADMIN_SESSION_COOKIE = "trackforge-admin-session";
 const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7; // 1 week
 
+// The placeholder values .env.example ships with. If the deployment never
+// changed them, there is effectively no admin password and the signing key
+// is public knowledge (it's in the repo) -- so anyone could forge a session
+// cookie. Refuse to treat these as valid rather than fail open. A real
+// secret must also be long enough to be worth signing with.
+const PLACEHOLDER_CREDENTIAL = "change-me";
+const PLACEHOLDER_SECRET = "change-me-to-a-long-random-string";
+const MIN_SECRET_LENGTH = 32;
+
+function isUsableSecret(secret: string | undefined): secret is string {
+  return Boolean(secret) && secret !== PLACEHOLDER_SECRET && secret!.length >= MIN_SECRET_LENGTH;
+}
+
 export function verifyAdminCredentials(username: string, password: string): boolean {
   const expectedUsername = process.env.ADMIN_USERNAME ?? "";
   const expectedPassword = process.env.ADMIN_PASSWORD ?? "";
   if (!expectedUsername || !expectedPassword) return false;
+  // Never accept the shipped placeholders, even if a request literally sends
+  // "change-me"/"change-me" -- an unconfigured deployment has no real admin.
+  if (expectedUsername === PLACEHOLDER_CREDENTIAL || expectedPassword === PLACEHOLDER_CREDENTIAL) {
+    return false;
+  }
   return (
     timingSafeStringEqual(username, expectedUsername) &&
     timingSafeStringEqual(password, expectedPassword)
   );
 }
 
+// Global revocation lever. Stateless cookies can't be individually revoked
+// (logout only clears the cookie in the caller's own browser; a copied or
+// stolen one keeps working until it expires). Folding an operator-settable
+// epoch into the signature means bumping ADMIN_SESSION_EPOCH -- or rotating
+// ADMIN_SESSION_SECRET -- instantly invalidates every outstanding session.
+function currentEpoch(): string {
+  return process.env.ADMIN_SESSION_EPOCH ?? "1";
+}
+
 function sign(value: string): string {
   const secret = process.env.ADMIN_SESSION_SECRET;
-  if (!secret) throw new Error("ADMIN_SESSION_SECRET is not set");
-  return createHmac("sha256", secret).update(value).digest("hex");
+  if (!isUsableSecret(secret)) {
+    throw new Error("ADMIN_SESSION_SECRET is not set to a usable value");
+  }
+  // The epoch is mixed into the signed material, not the cookie's readable
+  // payload, so the cookie shape (`<expiry>.<hmac>`) is unchanged.
+  return createHmac("sha256", secret).update(`${value}.${currentEpoch()}`).digest("hex");
 }
 
 // Not a JWT -- a session cookie value is just `<expiryTimestamp>.<hmac>`.
 // One hardcoded admin identity needs no claims/subject, just "is this
 // request holding a signature only the server's own secret could have
-// produced, and has it not expired yet."
+// produced (under the current epoch), and has it not expired yet."
 export function createAdminSessionToken(): { token: string; maxAge: number } {
   const expiresAt = Date.now() + SESSION_MAX_AGE_SECONDS * 1000;
   const payload = String(expiresAt);
