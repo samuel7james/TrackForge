@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { AnimatePresence, motion } from "framer-motion";
 import { BackButton } from "@/components/ui/back-button";
+import { Button } from "@/components/ui/button";
 import { TrackForgeCanvas } from "@/modules/scene/track-forge-canvas";
 import { EngineMount } from "@/modules/game-engine/engine-mount";
 import { AuthDialog } from "@/modules/account/auth-dialog";
@@ -212,6 +213,13 @@ export function TrackEditor({
                   saveTrack={saveTrack}
                 />
                 <ResetTrackButton />
+                {username === null ? (
+                  <Button size="sm" className="hidden sm:inline-flex" onClick={() => setIsAuthOpen(true)}>
+                    Sign up
+                  </Button>
+                ) : (
+                  <span className="hidden max-w-32 truncate text-muted-foreground sm:inline">{username}</span>
+                )}
               </>
             )}
           </div>

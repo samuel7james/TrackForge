@@ -22,10 +22,10 @@ export function AuthDialog({
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{isRegister ? "Create an account to save" : "Sign in to save"}</DialogTitle>
+          <DialogTitle>{isRegister ? "Create an account" : "Sign in"}</DialogTitle>
           <DialogDescription>
-            Your track is still here. It saves as soon as you&apos;re signed in, and you can open it on
-            any device.
+            Your work stays open while you do this. An account keeps your tracks and lap times on every
+            device.
           </DialogDescription>
         </DialogHeader>
         <AuthForm key={mode} mode={mode} onSuccess={onSuccess} />

@@ -1,10 +1,29 @@
 import Link from "next/link";
-import { Compass, Sparkles, Trophy } from "lucide-react";
+import { Compass, Sparkles, Trophy, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { getCurrentUser } from "@/lib/auth/session";
 
-export default function Home() {
+export default async function Home() {
+  const user = await getCurrentUser();
   return (
     <div className="relative flex flex-1 flex-col items-center justify-center gap-8 px-6 text-center">
+      <div className="absolute left-4 top-4 flex gap-2 sm:left-6 sm:top-6">
+        {user ? (
+          <Button size="sm" variant="outline" className="max-w-40 gap-1.5" nativeButton={false} render={<Link href="/account" />}>
+            <UserRound className="size-4 shrink-0" />
+            <span className="truncate">{user.username}</span>
+          </Button>
+        ) : (
+          <>
+            <Button size="sm" nativeButton={false} render={<Link href="/register" />}>
+              Sign up
+            </Button>
+            <Button size="sm" variant="outline" nativeButton={false} render={<Link href="/login" />}>
+              Sign in
+            </Button>
+          </>
+        )}
+      </div>
       <p className="absolute right-4 top-4 animate-in fade-in fill-mode-both text-sm text-muted-foreground duration-700 sm:right-6 sm:top-6">
         Built by{" "}
         <a
@@ -23,6 +42,11 @@ export default function Home() {
         <p className="max-w-md text-balance text-lg text-muted-foreground">
           Design race tracks and drive them instantly all in the browser.
         </p>
+        {!user && (
+          <p className="max-w-md text-balance text-sm text-muted-foreground">
+            Drive without an account. Sign up free to save your lap times and tracks on every device.
+          </p>
+        )}
       </div>
       <div
         className="flex animate-in fade-in slide-in-from-bottom-4 fill-mode-both flex-col items-center gap-3 duration-700 sm:flex-row"
