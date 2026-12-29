@@ -37,7 +37,12 @@ import { LapTimer, clearStoredBestLap, formatLapTime } from "./lap-timer";
 import { SessionStats } from "./session-stats";
 import { GhostRecorder } from "./ghost-recorder";
 import { loadGhost, saveGhost, clearGhost, GhostPlayer } from "./ghost-playback";
-import { markLapSubmitted, hasSubmittedLap, clearSubmittedLapMark } from "./submitted-lap-marker";
+import {
+  markLapSubmitted,
+  submittedRecordId,
+  clearSubmittedLapMark,
+  clearLapsFromBeforeReset,
+} from "./submitted-lap-marker";
 import { ColorMapGLTFLoader } from "./loader";
 
 export interface EngineOptions {
@@ -223,8 +228,19 @@ export async function createEngine(options: EngineOptions): Promise<EngineHandle
   };
   window.addEventListener("resize", handleResize);
 
-  // hasRecord comes back null for a guest, meaning "unknown"; only a definite
-  // false may discard a ghost below.
+  // A best lap/ghost recorded before the owner edited this track's layout
+  // is meaningless against the new one (different corners, different
+  // possible route) -- keying local storage off the layout itself, not
+  // just trackId, means an edit naturally starts fresh instead of
+  // resurfacing a stale time/ghost that no longer matches what's on track.
+  const cellsFingerprint = encodeCells(mapCells || TRACK_CELLS);
+
+  clearLapsFromBeforeReset();
+  const recordId = submittedRecordId(trackId, cellsFingerprint);
+
+  // hasRecord comes back null when there was no record to ask about; only a
+  // definite false may discard a ghost below. Asked in the editor too, which
+  // replays the same ghost without submitting laps.
   //
   // Opened now, in parallel with model loading, so the token is in hand
   // long before any lap could finish and costs no extra wait. It carries
@@ -232,8 +248,12 @@ export async function createEngine(options: EngineOptions): Promise<EngineHandle
   // lib/lap-session.ts); without it the server has no evidence a race was
   // ever started, so a failure here simply means times don't post.
   const lapSessionRequest: Promise<{ token: string | null; hasRecord: boolean } | null> =
-    submitLapTimes && trackId
-      ? fetch(`/api/tracks/${trackId}/session`, { method: "POST" })
+    trackId && (submitLapTimes || recordId)
+      ? fetch(`/api/tracks/${trackId}/session`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ recordId }),
+        })
           .then((res) => (res.ok ? res.json() : null))
           .then((data) =>
             data ? { token: data.token ?? null, hasRecord: data.hasRecord !== false } : null
@@ -421,32 +441,19 @@ export async function createEngine(options: EngineOptions): Promise<EngineHandle
   const audio = new GameAudio();
   audio.init(cam.camera, vehicleGroup);
 
-  // A best lap/ghost recorded before the owner edited this track's layout
-  // is meaningless against the new one (different corners, different
-  // possible route) -- keying local storage off the layout itself, not
-  // just trackId, means an edit naturally starts fresh instead of
-  // resurfacing a stale time/ghost that no longer matches what's on track.
-  const cellsFingerprint = encodeCells(mapCells || TRACK_CELLS);
-
   // A lap time removed from the leaderboard leaves its ghost behind, since
   // ghosts and best laps are only ever stored in the racer's own browser --
   // there is no server-side copy for an admin's delete to reach. So the
-  // deletion is detected here instead: this browser recorded that the
-  // leaderboard accepted a time for this exact layout, and the server now
-  // says it holds none, which only happens if it was deleted.
+  // deletion is detected here instead: this browser kept the id of the record
+  // its time became on this exact layout, and the server now says that record
+  // is gone, which only happens if it was deleted.
   //
   // Both halves of the pairing matter. "No record on the server" alone is
   // also true of someone who only ever tested the track in the editor, and
   // of anyone whose submission failed on the network -- neither of whom
   // should lose a ghost over it. Cleared before LapTimer and GhostPlayer
   // are built below, since both read this storage as they construct.
-  if (
-    submitLapTimes &&
-    trackId &&
-    lapSession &&
-    !lapSession.hasRecord &&
-    hasSubmittedLap(trackId, cellsFingerprint)
-  ) {
+  if (recordId && lapSession && !lapSession.hasRecord) {
     clearGhost(trackId, cellsFingerprint);
     clearStoredBestLap(trackId, cellsFingerprint);
     clearSubmittedLapMark(trackId, cellsFingerprint);
@@ -580,7 +587,7 @@ export async function createEngine(options: EngineOptions): Promise<EngineHandle
             // Only on a response the server actually accepted -- this is
             // what later distinguishes "my time was deleted" from "I never
             // had one" (see the invalidation above and its own comment).
-            markLapSubmitted(trackId, cellsFingerprint);
+            if (data.recordId) markLapSubmitted(trackId, cellsFingerprint, data.recordId);
             if (data.isNewPersonalBest && data.worldRecordMs === timeMs) {
               toast.success("New world record!", toastOptions);
             } else if (data.isNewPersonalBest) {

@@ -146,6 +146,8 @@ export async function POST(request: Request, { params }: RouteContext) {
   });
 
   return NextResponse.json({
+    // Lets the browser ask later whether this record still exists.
+    recordId: record?.id ?? null,
     isNewPersonalBest,
     personalBestMs,
     worldRecordMs: worldRecord._min.timeMs ?? personalBestMs,

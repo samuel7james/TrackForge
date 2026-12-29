@@ -380,6 +380,15 @@ if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD) {
   const admin = login.headers.getSetCookie().find((c) => c.startsWith("trackforge-admin-session="))?.split(";")[0] ?? "";
   const page = await req("GET", "/admin", { h: { cookie: admin } });
   check("ADMIN", "the dashboard lists accounts", page.status === 200 && page.text.includes("troll-" + T));
+  // Ghosts live in the racer's browser, which asks about its record by id.
+  const race = (cookie, body) => post(`/api/tracks/${t.slug}/session`, body, cookie).then((r) => r.json);
+  const { token } = await race(troll);
+  await new Promise((r) => setTimeout(r, 2100));
+  const { recordId } = (await post(`/api/tracks/${t.slug}/laptimes`, { timeMs: 3000, sessionToken: token }, troll)).json;
+  check("GHOST", "a lap's record is found, signed in or out",
+    Boolean(recordId) && (await race(troll, { recordId })).hasRecord === true && (await race("", { recordId })).hasRecord === true);
+  check("GHOST", "nothing asked, or nonsense, never reads as deleted",
+    (await Promise.all([race(troll), race("", { recordId: "a\u0000" }), race("", { recordId: { a: 1 } })])).every((r) => r.hasRecord === null));
   // A like from before accounts, by a visitor who never picked a name.
   const orphan = await db.like.create({ data: { trackId: t.id, viewerId: randomUUID() } });
   await db.track.update({ where: { id: t.id }, data: { likeCount: { increment: 1 } } });
@@ -393,6 +402,8 @@ if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD) {
   const track = await db.track.findUnique({ where: { id: t.id }, include: { _count: { select: { likes: true, comments: true } } } });
   check("ADMIN", "deleting an account removes its content, keeps its tracks and signs it out",
     gone.status === 200 && track.ownerId === null && track.likeCount === 0 && track._count.likes === 0 && track._count.comments === 0 && !(await signedIn(troll)));
+  check("GHOST", "once the player is deleted, their browser is told even though it's signed out",
+    (await race(troll, { recordId })).hasRecord === false && (await race("", { recordId })).hasRecord === false);
 }
 
 console.log(`\n${failures === 0 ? "ALL PASS" : failures + " FAILED"}`);
