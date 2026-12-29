@@ -359,7 +359,8 @@ const count = () => Promise.all([db.like.count(), db.lapRecord.count(), db.comme
   check("RESET", "malformed bodies are a 400, not a 500",
     (await Promise.all([post("/api/auth/reset-password", { token: { a: 1 }, password: fresh }), post("/api/auth/email/confirm", null), post("/api/auth/forgot-password", { email: ["x"] })])).every((r) => r.status === 400));
   const flood = inbox.length;
-  for (let i = 0; i < 8; i++) await post("/api/auth/forgot-password", { email });
+  // All at once: one after another would miss a cap that's checked too early.
+  await Promise.all(Array.from({ length: 15 }, () => post("/api/auth/forgot-password", { email })));
   await new Promise((r) => setTimeout(r, 1000));
   check("RESET", "one inbox can't be flooded", inbox.length - flood <= 5);
   const page = await req("GET", `/creator/${(await userRow()).id}`);
