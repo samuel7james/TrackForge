@@ -147,5 +147,74 @@ const T = Date.now().toString(36);
   check("F15", "stored meta.slug is forced to the row's own slug", got.json.document.meta.slug === m.slug);
 }
 
+// Accounts (docs/ACCOUNTS.md phases 0-2).
+{
+  const S = "trackforge-session";
+  const post = (path, b, cookie = "", h = {}) =>
+    req("POST", path, { h: { origin: B, "x-real-ip": ip(), cookie, ...h }, b });
+  const session = (r) => (r.headers.get("set-cookie") ?? "").match(new RegExp(`${S}=[^;]+`))?.[0] ?? "";
+  const password = "integration-pw-" + T;
+  const signedIn = async (c) => (await req("GET", "/account", { h: { cookie: c } })).status === 200;
+
+  // An anonymous racer with a name, a like, a lap and a track.
+  const v = randomUUID();
+  const viewer = `${V}=${v}`;
+  const name = "Acct-" + T;
+  await post("/api/display-names/claim", { name }, viewer);
+  const created = await post("/api/tracks", { document: doc("acct-" + T) });
+  const t = created.json;
+  const publicAuthorId = created.headers.get("set-cookie").match(/trackforge-author-id=([^;]+)/)[1];
+  await post(`/api/tracks/${t.slug}/publish`, undefined, "", { "x-edit-token": t.editToken });
+  await post(`/api/tracks/${t.slug}/like`, undefined, viewer);
+
+  check("ACCT", "register without an Origin is refused",
+    (await req("POST", "/api/auth/register", { h: { "x-real-ip": ip() }, b: { username: "x" + T, password } })).status === 403);
+  check("ACCT", "a stranger can't register an existing racer's name, in any case",
+    (await post("/api/auth/register", { username: name.toUpperCase(), password })).status === 409);
+  check("ACCT", "short password is a 400", (await post("/api/auth/register", { username: "s" + T, password: "short" })).status === 400);
+
+  const reg = await post("/api/auth/register", { username: name, password }, viewer);
+  const owner = session(reg);
+  check("ACCT", "the racer's own browser can register that name", reg.status === 200 && owner !== "");
+  check("ACCT", "session cookie is HttpOnly and SameSite",
+    reg.headers.getSetCookie().some((c) => c.startsWith(S) && /; HttpOnly/i.test(c) && /; SameSite=lax/i.test(c)));
+  check("ACCT", "same name again is a 409", (await post("/api/auth/register", { username: name, password }, viewer)).status === 409);
+  const racing = await Promise.all([1, 2, 3, 4].map(() => post("/api/auth/register", { username: "dup-" + T, password })));
+  check("ACCT", "concurrent registrations: exactly one wins, no 500",
+    racing.filter((r) => r.status === 200).length === 1 && racing.every((r) => [200, 409].includes(r.status)));
+  check("ACCT", "an anonymous browser can't race under an account's name",
+    (await post("/api/display-names/claim", { name: "DUP-" + T }, `${V}=${randomUUID()}`)).status === 409);
+
+  // Someone else, holding the track's PUBLIC authorId but not its token.
+  const thief = session(racing.find((r) => r.status === 200));
+  const forged = await post("/api/auth/claim-legacy", { tracks: [{ slug: t.slug, editToken: "a".repeat(64) }] },
+    `${thief}; ${V}=${randomUUID()}; trackforge-author-id=${publicAuthorId}`);
+  check("ACCT", "claiming a track with a wrong token takes nothing", forged.status === 200 && forged.json.tracks === 0 && forged.json.likes === 0);
+  check("ACCT", "claiming while signed out is a 401", (await post("/api/auth/claim-legacy", {}, viewer)).status === 401);
+  const mine = { tracks: [{ slug: t.slug, editToken: t.editToken }] };
+  const claim = await post("/api/auth/claim-legacy", mine, `${owner}; ${viewer}`);
+  check("ACCT", "the real owner claims the track and like", claim.json?.tracks === 1 && claim.json?.likes === 1);
+  const again = await post("/api/auth/claim-legacy", mine, `${thief}; ${viewer}`);
+  check("ACCT", "claimed rows can't move to another account", again.json?.tracks === 0 && again.json?.likes === 0);
+  check("ACCT", "malformed claim body is not a 500",
+    (await post("/api/auth/claim-legacy", { tracks: [null, 5, { slug: "a\u0000" }] }, owner)).status === 200);
+
+  // A second device: no shared cookies, just the password.
+  const phone = session(await post("/api/auth/login", { username: name.toLowerCase(), password }));
+  check("ACCT", "login works on a second device", phone !== "" && (await signedIn(phone)));
+  const wrong = await post("/api/auth/login", { username: name, password: "not-the-password" });
+  const missing = await post("/api/auth/login", { username: "ghost-" + T, password });
+  check("ACCT", "wrong password and unknown user look the same", wrong.status === 401 && missing.status === 401 && wrong.text === missing.text);
+  check("ACCT", "NUL byte in login is a 401, not a 500", (await post("/api/auth/login", { username: "a\u0000b", password })).status === 401);
+  await post("/api/auth/logout", undefined, phone);
+  check("ACCT", "logout revokes that session on the server", !(await signedIn(phone)));
+  check("ACCT", "logout leaves the other device signed in", await signedIn(owner));
+
+  const guesses = [];
+  for (let i = 0; i < 25; i++) guesses.push((await post("/api/auth/login", { username: name, password: "guess" + i }, "", { "x-real-ip": "10.99.99.99" })).status);
+  check("ACCT", "login guessing from one address is throttled", guesses.includes(429));
+  check("ACCT", "that doesn't lock the owner out elsewhere", (await post("/api/auth/login", { username: name, password })).status === 200);
+}
+
 console.log(`\n${failures === 0 ? "ALL PASS" : failures + " FAILED"}`);
 process.exit(failures === 0 ? 0 : 1);

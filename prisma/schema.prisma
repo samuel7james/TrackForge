@@ -28,6 +28,13 @@ model Track {
   authorId    String
   editToken   String
 
+  // The account that owns this track, once someone has proved ownership by
+  // presenting its editToken (see api/auth/claim-legacy). Null for every
+  // track nobody has claimed. SetNull, not Cascade: deleting an account must
+  // never delete a published track other people race on.
+  ownerId     String?
+  owner       User?    @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+
   // The current TrackDocument (see modules/track-format/schema.ts). Validated with Zod
   // at every read/write boundary — Prisma only guarantees it's valid JSON, not a valid document.
   document    Json
@@ -59,6 +66,7 @@ model Track {
   lapRecords  LapRecord[]
 
   @@index([authorId])
+  @@index([ownerId])
   @@index([isPublished, createdAt])
   @@index([isPublished, playCount])
   @@index([isPublished, likeCount])
@@ -85,9 +93,12 @@ model Like {
   trackId   String
   track     Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
   viewerId  String
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   createdAt DateTime @default(now())
 
   @@unique([trackId, viewerId])
+  @@index([userId])
   // The unique above leads with trackId, so it can't serve a viewerId-only
   // lookup -- which is exactly what deleting a player does (see
   // api/admin/players/[id]), leaving it a full table scan without this.
@@ -102,10 +113,15 @@ model Comment {
   trackId     String
   track       Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
   displayName String
+  // Null on every comment written before accounts. Never backfilled by
+  // matching displayName: a name proves nothing about who typed it.
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   body        String
   createdAt   DateTime @default(now())
 
   @@index([trackId, createdAt])
+  @@index([userId])
   // Comment has no viewerId column, so a player's name is the only link
   // back to them -- deleting a player matches on it (see
   // api/admin/players/[id]).
@@ -126,6 +142,8 @@ model LapRecord {
   trackId     String
   track       Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
   viewerId    String
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   displayName String
   timeMs      Int
   createdAt   DateTime @default(now())
@@ -133,6 +151,7 @@ model LapRecord {
 
   @@unique([trackId, viewerId])
   @@index([trackId, timeMs])
+  @@index([userId])
   // Same trackId-leading problem as Like's: needed both by the player
   // cascade delete and by the admin dashboard's per-viewer groupBy.
   @@index([viewerId])
@@ -177,4 +196,41 @@ model DisplayName {
   viewerId  String   @unique
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+// A real account, so one person can be the same racer on every device.
+// Additive for now (docs/ACCOUNTS.md phases 0-2): the anonymous cookies
+// above still drive every write, and accounts only claim what they made.
+model User {
+  id           String   @id @default(cuid())
+  // Doubles as the public racer name -- one unique-name concept, not two
+  // kept in sync. Stored exactly as typed.
+  username     String   @unique
+  // Case-folded, Unicode-normalized form of `username` (see
+  // lib/auth/username.ts). This is the constraint that stops "samuel" from
+  // impersonating "Samuel", and what login looks up.
+  usernameKey  String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+
+  sessions   Session[]
+  tracks     Track[]
+  lapRecords LapRecord[]
+  likes      Like[]
+  comments   Comment[]
+}
+
+// Database-backed, unlike the admin's stateless cookie: with many users, a
+// logout or a stolen cookie has to be revocable one session at a time.
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // SHA-256 of the cookie value. The raw token is never stored, so a
+  // leaked database can't be replayed as live logins.
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
 }

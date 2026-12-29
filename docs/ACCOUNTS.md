@@ -3,9 +3,24 @@
 **This document is written to be handed to a coding agent.** Point Claude Code at
 this file and it should be able to start work without further context.
 
-Status: **approved in principle, not implemented.** Phases 0–2 may proceed
-without further sign-off. **Phase 3 is a one-way door and requires explicit
-human approval before starting** (see §9).
+Status: **phases 0–2 implemented.** **Phase 3 is a one-way door and requires
+explicit human approval before starting** (see §9).
+
+Where the implementation deliberately differs from the plan below:
+
+- **Tracks are claimed with their `editToken`, not the author cookie.**
+  `authorId` is public (it is in every `/creator/[authorId]` URL), so §5.2 and
+  §8's "the cookie is the proof" only holds for `viewerId`. Never treat
+  `authorId` as proof of ownership.
+- **No backfilled password-less users.** Registration refuses a name held in
+  `DisplayName` unless the caller's viewer cookie holds it, which reserves the
+  name without creating accounts nobody asked for.
+- **Claiming is a separate, explicit, repeatable step** on `/account`, so
+  signing in on a shared computer never takes someone else's records.
+- **`User.usernameKey`** (normalized, case-folded) is the real uniqueness rule.
+- **No `email` column yet.** It arrives with Phase 6, which can verify it.
+- `getCurrentUser()` lives in `lib/auth/session.ts`; `requireUser()` and a separate
+  `current-user.ts` were not needed yet.
 
 ---
 
@@ -121,8 +136,8 @@ npm run build         # runs `prisma migrate deploy && next build`
 ```
 
 Run `tsc --noEmit` and `npm run lint` before considering any phase complete.
-There is **no test suite** — verification is type check, lint, and driving the
-actual app.
+`npm test` runs the unit suite; `test/integration.mjs` covers the API against a
+running server (see its header). Drive the actual app as well.
 
 ### Repo conventions
 
@@ -383,24 +398,24 @@ previous one type-checks and lints clean.
 
 ### Phase 0 — additive schema
 
-- [ ] Add `User` and `Session` models per §4
-- [ ] Add nullable `Track.ownerId`, `LapRecord.userId`, `Like.userId`,
+- [x] Add `User` and `Session` models per §4
+- [x] Add nullable `Track.ownerId`, `LapRecord.userId`, `Like.userId`,
       `Comment.userId`
-- [ ] `npx prisma migrate dev --name accounts_additive`
+- [x] `npx prisma migrate dev --name accounts_additive`
 
 **Done when:** migration applies cleanly, `tsc --noEmit` and lint pass, and the
 app behaves identically to before. No existing code reads the new columns yet.
 
 ### Phase 1 — auth primitives
 
-- [ ] `src/lib/auth/password.ts` — argon2id
-- [ ] `src/lib/auth/session.ts` — DB-backed create/verify/revoke; store
+- [x] `src/lib/auth/password.ts` — argon2id
+- [x] `src/lib/auth/session.ts` — DB-backed create/verify/revoke; store
       `tokenHash`, never the raw token; `httpOnly`, `sameSite: lax`, `secure` in
       production
-- [ ] `src/lib/auth/current-user.ts` — `getCurrentUser()` / `requireUser()`
-- [ ] `POST /api/auth/register`, `/login`, `/logout`; IP-rate-limited
-- [ ] `/login` and `/register` pages
-- [ ] Registration rejects usernames already held in `DisplayName`
+- [x] `src/lib/auth/current-user.ts` — `getCurrentUser()` / `requireUser()`
+- [x] `POST /api/auth/register`, `/login`, `/logout`; IP-rate-limited
+- [x] `/login` and `/register` pages
+- [x] Registration rejects usernames already held in `DisplayName`
 
 **Done when:** you can register, log in, log out, and the session survives a
 restart. **Nothing else in the app is enforced yet** — existing anonymous flows
@@ -410,14 +425,14 @@ must still work end to end.
 
 See §8 for the full flow. This is where §5.2 will bite.
 
-- [ ] Backfill one `User` per `DisplayName` row (username taken, no password,
-      login disabled)
-- [ ] `POST /api/auth/claim-legacy` — reads **both** cookies, verifies against
+- [x] ~~Backfill one `User` per `DisplayName` row (username taken, no password,
+      login disabled)~~ (see Status)
+- [x] `POST /api/auth/claim-legacy` — reads **both** cookies, verifies against
       `DisplayName.viewerId` and `Track.authorId`, sets `passwordHash`, and
       backfills `LapRecord.userId`, `Like.userId`, `Track.ownerId` in **one
       transaction**
-- [ ] UI prompt on next visit for a recognized browser
-- [ ] Copy stating plainly that a cleared-cookie browser cannot claim
+- [x] UI prompt on next visit for a recognized browser
+- [x] Copy stating plainly that a cleared-cookie browser cannot claim
 
 **Done when:** a browser holding pre-existing cookies can set a password and see
 all its records and tracks under the new account, and a browser without them

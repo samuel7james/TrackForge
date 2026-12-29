@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { getOrCreateAnonymousId, VIEWER_ID_COOKIE } from "@/lib/anonymous-id";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { rateLimitKey } from "@/lib/client-ip";
+import { getCurrentUser } from "@/lib/auth/session";
+import { usernameKey } from "@/lib/auth/username";
 
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 const RATE_LIMIT_MAX = 10; // renaming isn't a hot path -- generous courtesy limit, same shape as like/route.ts
@@ -54,6 +56,16 @@ export async function POST(request: Request) {
 
   const existing = await prisma.displayName.findUnique({ where: { name } });
   if (existing && existing.viewerId !== viewerId) {
+    return NextResponse.json({ error: "That name is already taken" }, { status: 409 });
+  }
+
+  // An account's username is its racer name, so an anonymous browser can't
+  // race under one -- only that account's own signed-in browser can.
+  const account = await prisma.user.findUnique({
+    where: { usernameKey: usernameKey(name) },
+    select: { id: true },
+  });
+  if (account && account.id !== (await getCurrentUser())?.id) {
     return NextResponse.json({ error: "That name is already taken" }, { status: 409 });
   }
 
