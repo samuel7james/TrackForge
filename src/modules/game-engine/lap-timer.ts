@@ -81,9 +81,17 @@ export class LapTimer {
   // starts the HUD's "Best" display fresh instead of showing a leftover
   // time from a route that doesn't exist anymore (see ghost-playback.ts's
   // identical reasoning).
-  constructor(cells: Cell[] | null, trackId: string | null, cellsFingerprint = "") {
+  //
+  // `persists` is false for guests: they start with no best lap, and the one
+  // they set lasts until they leave.
+  constructor(
+    cells: Cell[] | null,
+    trackId: string | null,
+    cellsFingerprint = "",
+    private persists = true
+  ) {
     this.storageKey = STORAGE_PREFIX + (trackId || "default") + "." + cellsFingerprint;
-    this.bestLap = loadBest(this.storageKey);
+    this.bestLap = persists ? loadBest(this.storageKey) : null;
 
     this.cellSize = CELL_RAW * GRID_SCALE;
 
@@ -139,7 +147,7 @@ export class LapTimer {
     this.lastLapWasBest = isBest;
     if (isBest) {
       this.bestLap = this.currentLapTime;
-      saveBest(this.storageKey, this.bestLap);
+      if (this.persists) saveBest(this.storageKey, this.bestLap);
     }
     this.lap += 1;
     this.currentLapTime = 0;

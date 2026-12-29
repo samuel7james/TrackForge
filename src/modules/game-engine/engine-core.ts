@@ -453,18 +453,25 @@ export async function createEngine(options: EngineOptions): Promise<EngineHandle
   // of anyone whose submission failed on the network -- neither of whom
   // should lose a ghost over it. Cleared before LapTimer and GhostPlayer
   // are built below, since both read this storage as they construct.
-  if (recordId && lapSession && !lapSession.hasRecord) {
+  //
+  // Guests' laps aren't saved, so anything stored here without a record is
+  // left from when they were, and goes too. One with a record belongs to an
+  // account that's merely signed out: it stays stored for when they sign back
+  // in, but isn't shown to a guest.
+  const isGuest = !username;
+  const wasDeleted = recordId !== null && lapSession !== null && !lapSession.hasRecord;
+  if (wasDeleted || (isGuest && !recordId)) {
     clearGhost(trackId, cellsFingerprint);
     clearStoredBestLap(trackId, cellsFingerprint);
     clearSubmittedLapMark(trackId, cellsFingerprint);
   }
 
-  const lapTimer = new LapTimer(mapCells, trackId, cellsFingerprint);
+  const lapTimer = new LapTimer(mapCells, trackId, cellsFingerprint, !isGuest);
   const sessionStats = new SessionStats(lapTimer.enabled);
 
   const ghostRecorder = new GhostRecorder();
   const ghostPlayer = new GhostPlayer(
-    lapTimer.enabled ? loadGhost(trackId, cellsFingerprint) : null
+    lapTimer.enabled && !isGuest ? loadGhost(trackId, cellsFingerprint) : null
   );
   const ghostMesh = lapTimer.enabled ? buildGhostMesh(models[PLAYER_MODEL]) : null;
   if (ghostMesh) {
@@ -563,7 +570,10 @@ export async function createEngine(options: EngineOptions): Promise<EngineHandle
 
       if (lapTimer.lastLapWasBest) {
         const samples = ghostRecorder.getSamples();
-        saveGhost(trackId, cellsFingerprint, samples);
+        // A guest still races their own ghost until they leave the page. The
+        // best lap follows the same rule (see LapTimer): a saved time without
+        // its ghost would stop a slower lap from ever recording a new one.
+        if (!isGuest) saveGhost(trackId, cellsFingerprint, samples);
         ghostPlayer.setSamples(samples);
       }
 
