@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getOrCreateAnonymousId, VIEWER_ID_COOKIE } from "@/lib/anonymous-id";
+import { getCurrentUser } from "@/lib/auth/session";
+import { accountViewerId } from "@/lib/auth/viewer";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { isAdminSessionValid } from "@/lib/admin-auth";
 import { isSameOriginRequest } from "@/lib/same-origin";
@@ -22,13 +23,16 @@ const MAX_TIME_MS = 60 * 60 * 1000;
 // submitLapTimes={autoplay}, the same flag that already gates the
 // playCount POST) -- an owner testing their own track in the editor never
 // hits this, so they can't inflate their own leaderboard position. One row
-// per (track, viewer) = that viewer's personal best; only written if none
+// per (track, account) = that racer's personal best; only written if none
 // exists yet or the new time is faster -- a manual read-then-write, not a
 // blind upsert, since "only update if better" isn't expressible as one.
 export async function POST(request: Request, { params }: RouteContext) {
   const { slug } = await params;
-  const viewerId = await getOrCreateAnonymousId(VIEWER_ID_COOKIE);
-  if (!checkRateLimit(`laptimes:${viewerId}`, RATE_LIMIT_WINDOW_MS, RATE_LIMIT_MAX)) {
+  const user = await getCurrentUser();
+  if (!user) {
+    return NextResponse.json({ error: "Sign in to save your times", code: "NEEDS_ACCOUNT" }, { status: 401 });
+  }
+  if (!checkRateLimit(`laptimes:${user.id}`, RATE_LIMIT_WINDOW_MS, RATE_LIMIT_MAX)) {
     return NextResponse.json({ error: "Too many requests — slow down." }, { status: 429 });
   }
 
@@ -53,7 +57,7 @@ export async function POST(request: Request, { params }: RouteContext) {
   const session = verifyLapSessionToken(
     typeof body?.sessionToken === "string" ? body.sessionToken : null,
     slug,
-    viewerId
+    user.id
   );
   if (!session.ok) {
     return NextResponse.json(
@@ -67,23 +71,6 @@ export async function POST(request: Request, { params }: RouteContext) {
       { status: 422 }
     );
   }
-
-  // The authoritative name for this viewer, not whatever the client sent --
-  // DisplayNameGate claims a name via /api/display-names/claim before ever
-  // letting a race start, so this closes the loophole of a raw POST here
-  // attaching a name that isn't actually this viewer's claimed one. No
-  // "Anonymous" fallback: a viewer with no active claim (never claimed one,
-  // or an admin removed their player row since) gets rejected outright
-  // rather than silently recorded under a fake shared identity -- the
-  // client treats this code as "clear the stale local name and ask again."
-  const claimed = await prisma.displayName.findUnique({ where: { viewerId } });
-  if (!claimed) {
-    return NextResponse.json(
-      { error: "No display name claimed for this browser", code: "NEEDS_DISPLAY_NAME" },
-      { status: 401 }
-    );
-  }
-  const displayName = claimed.name;
 
   const track = await prisma.track.findUnique({
     where: { slug },
@@ -113,24 +100,30 @@ export async function POST(request: Request, { params }: RouteContext) {
 
   const rounded = Math.round(timeMs);
   let record = await prisma.lapRecord.findUnique({
-    where: { trackId_viewerId: { trackId: track.id, viewerId } },
+    where: { trackId_userId: { trackId: track.id, userId: user.id } },
   });
 
   let isNewPersonalBest = false;
   if (!record) {
     try {
       record = await prisma.lapRecord.create({
-        data: { trackId: track.id, viewerId, displayName, timeMs: rounded },
+        data: {
+          trackId: track.id,
+          userId: user.id,
+          viewerId: accountViewerId(user.id),
+          displayName: user.username,
+          timeMs: rounded,
+        },
       });
       isNewPersonalBest = true;
     } catch (error) {
-      // Two first-time submissions from the same browser raced on the
-      // (trackId,viewerId) unique row; the other won the create. Re-read it
+      // Two first-time submissions from the same account raced on the
+      // (trackId,userId) unique row; the other won the create. Re-read it
       // and fall through to the "update only if faster" path below, rather
       // than surfacing an uncaught 500 (which also leaked a stack trace).
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
         record = await prisma.lapRecord.findUnique({
-          where: { trackId_viewerId: { trackId: track.id, viewerId } },
+          where: { trackId_userId: { trackId: track.id, userId: user.id } },
         });
       } else {
         throw error;
@@ -142,7 +135,7 @@ export async function POST(request: Request, { params }: RouteContext) {
     isNewPersonalBest = true;
     record = await prisma.lapRecord.update({
       where: { id: record.id },
-      data: { displayName, timeMs: rounded },
+      data: { displayName: user.username, timeMs: rounded },
     });
   }
 

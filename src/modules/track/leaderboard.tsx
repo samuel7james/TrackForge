@@ -19,6 +19,8 @@ export interface LeaderboardOwnEntry {
 interface LeaderboardProps {
   entries: LeaderboardEntry[];
   own: LeaderboardOwnEntry | null;
+  /** Set for signed-out viewers: where to return them after signing in. */
+  signInNext: string | null;
 }
 
 // Server-rendered initial data (see t/[slug]/page.tsx's own fetch, same
@@ -32,11 +34,26 @@ interface LeaderboardProps {
 // (even your own track's) is a moderation power reserved for the admin
 // dashboard, not something a track owner gets to exercise over other
 // racers' scores.
-export function Leaderboard({ entries, own }: LeaderboardProps) {
+export function Leaderboard({ entries, own, signInNext }: LeaderboardProps) {
+  // Said before the race, not only after it, so nobody drives their best lap
+  // and then learns it couldn't be saved.
+  const signInHint = signInNext && (
+    <p className="text-sm text-muted-foreground">
+      <a
+        href={`/login?next=${encodeURIComponent(signInNext)}`}
+        className="text-foreground underline underline-offset-4"
+      >
+        Sign in
+      </a>{" "}
+      before you race to save your times.
+    </p>
+  );
+
   if (entries.length === 0) {
     return (
       <div className="flex flex-col gap-3">
         <h2 className="text-sm font-medium text-muted-foreground">Leaderboard</h2>
+        {signInHint}
         <p className="text-sm text-muted-foreground">
           No lap times yet — be the first to set one.
         </p>
@@ -47,6 +64,7 @@ export function Leaderboard({ entries, own }: LeaderboardProps) {
   return (
     <div className="flex flex-col gap-3">
       <h2 className="text-sm font-medium text-muted-foreground">Leaderboard</h2>
+      {signInHint}
       <ol className="flex flex-col gap-1.5">
         {entries.map((entry) => (
           <li

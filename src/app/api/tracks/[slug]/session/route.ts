@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getOrCreateAnonymousId, VIEWER_ID_COOKIE } from "@/lib/anonymous-id";
+import { getViewer } from "@/lib/auth/viewer";
 import { createLapSessionToken } from "@/lib/lap-session";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { rateLimitKey } from "@/lib/client-ip";
@@ -21,9 +21,9 @@ const RATE_LIMIT_MAX = 30;
 // one out to a caller who never races costs a signature and nothing else.
 export async function POST(request: Request, { params }: RouteContext) {
   const { slug } = await params;
-  const viewerId = await getOrCreateAnonymousId(VIEWER_ID_COOKIE);
+  const { user, legacyViewerId } = await getViewer();
 
-  if (!checkRateLimit(rateLimitKey(request, "lap-session", viewerId), RATE_LIMIT_WINDOW_MS, RATE_LIMIT_MAX)) {
+  if (!checkRateLimit(rateLimitKey(request, "lap-session", user?.id ?? "shared"), RATE_LIMIT_WINDOW_MS, RATE_LIMIT_MAX)) {
     return NextResponse.json({ error: "Too many requests — slow down." }, { status: 429 });
   }
 
@@ -32,21 +32,31 @@ export async function POST(request: Request, { params }: RouteContext) {
     return NextResponse.json({ error: "Track not found" }, { status: 404 });
   }
 
-  // Whether this viewer still holds a record here, reported alongside the
+  // Signed-out drivers can race but not post times, so there's no token to
+  // give them. hasRecord is null, meaning "unknown": the time this browser
+  // posted may belong to an account that's merely signed out, and reporting
+  // false would make the client throw its ghost away.
+  if (!user) return NextResponse.json({ token: null, hasRecord: null });
+
+  // Whether this account still holds a record here, reported alongside the
   // token so the client can tell that one it previously set has since been
   // removed (by admin moderation, or by the player-delete cascade). Ghosts
   // and best laps live only in the racer's own browser -- there is no
   // server copy for moderation to delete -- so this flag is the only way
   // the deletion can ever reach them. See engine-core.ts, which uses it to
   // discard the orphaned ghost.
-  const record = await prisma.lapRecord.findUnique({
-    where: { trackId_viewerId: { trackId: track.id, viewerId } },
+  // Counts this browser's not-yet-claimed record too, for the same reason.
+  const record = await prisma.lapRecord.findFirst({
+    where: {
+      trackId: track.id,
+      OR: [{ userId: user.id }, { userId: null, viewerId: legacyViewerId }],
+    },
     select: { id: true },
   });
 
   try {
     return NextResponse.json({
-      token: createLapSessionToken(slug, viewerId),
+      token: createLapSessionToken(slug, user.id),
       hasRecord: record !== null,
     });
   } catch {

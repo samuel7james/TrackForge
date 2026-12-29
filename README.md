@@ -35,8 +35,8 @@ Challenge** goes live for everyone at midnight IST.
   quality that scales itself to whatever device you're on.
 - 👻 **Ghost replays** — race against your own best lap, recorded and played
   back automatically.
-- 🏆 **Leaderboards & personal bests** — no account needed; pick a display
-  name and your times are tracked per track.
+- 🏆 **Leaderboards & personal bests** — sign in once and your times
+  follow you to any device.
 - 📅 **Daily Challenge** — a brand new random advanced/expert layout every
   day at IST midnight, same track for everyone, its own leaderboard.
 - 🔎 **Discover** — browse, search, and sort every published community track;
@@ -44,9 +44,9 @@ Challenge** goes live for everyone at midnight IST.
 - 📱 **Mobile-first controls** — on-screen steering, auto-throttle, and a
   camera tuned for touch, with quality that adapts to the hardware rather
   than guessing from device type.
-- 🔐 **No accounts, ever** — tracks and profiles are tied to your browser,
-  not a login. An edit link (and token) is all that's needed to come back
-  and keep working on something.
+- 🔐 **Accounts only when you need one** — anyone can drive any track or
+  the daily challenge straight away. A free username and password saves your
+  lap times and tracks across devices.
 
 ## Screenshots
 

@@ -1,10 +1,9 @@
-import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { getOrCreateDailyChallenge, DAILY_CHALLENGE_SLUG } from "@/server/daily-challenge";
 import { Leaderboard, type LeaderboardOwnEntry } from "@/modules/track/leaderboard";
 import { DIFFICULTY_LABELS } from "@/modules/track/difficulty-labels";
 import { PublicNav } from "@/modules/track/public-nav";
-import { VIEWER_ID_COOKIE } from "@/lib/anonymous-id";
+import { getViewer, isOwnRow, ownRows } from "@/lib/auth/viewer";
 import { BackButton } from "@/components/ui/back-button";
 import { Button } from "@/components/ui/button";
 import { Play } from "lucide-react";
@@ -21,18 +20,18 @@ const LEADERBOARD_TOP_N = 20;
 export default async function DailyChallengePage() {
   const track = await getOrCreateDailyChallenge();
 
-  const viewerId = (await cookies()).get(VIEWER_ID_COOKIE)?.value ?? "";
+  const viewer = await getViewer();
   const topLapRecords = await prisma.lapRecord.findMany({
     where: { trackId: track.id },
     orderBy: { timeMs: "asc" },
     take: LEADERBOARD_TOP_N,
-    select: { displayName: true, timeMs: true, viewerId: true },
+    select: { displayName: true, timeMs: true, userId: true, viewerId: true },
   });
 
   let ownLapRecord: LeaderboardOwnEntry | null = null;
-  if (viewerId && !topLapRecords.some((r) => r.viewerId === viewerId)) {
-    const mine = await prisma.lapRecord.findUnique({
-      where: { trackId_viewerId: { trackId: track.id, viewerId } },
+  if (!topLapRecords.some((r) => isOwnRow(viewer, r))) {
+    const mine = await prisma.lapRecord.findFirst({
+      where: { trackId: track.id, ...ownRows(viewer) },
       select: { displayName: true, timeMs: true },
     });
     if (mine) {
@@ -99,9 +98,10 @@ export default async function DailyChallengePage() {
           rank: i + 1,
           displayName: r.displayName,
           timeMs: r.timeMs,
-          isViewer: r.viewerId === viewerId,
+          isViewer: isOwnRow(viewer, r),
         }))}
         own={ownLapRecord}
+        signInNext={viewer.user ? null : "/challenge"}
       />
     </div>
   );

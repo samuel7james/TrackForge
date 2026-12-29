@@ -22,6 +22,10 @@ env:
   ADMIN_PASSWORD: ci-password-not-used-in-prod
   ADMIN_SESSION_SECRET: ci0123456789abcdef0123456789abcdef
   NEXT_PUBLIC_SITE_URL: http://localhost:3100
+  # The integration tests play the email provider on this port.
+  RESEND_API_KEY: ci-not-a-real-key
+  RESEND_BASE_URL: http://localhost:3199
+  EMAIL_FROM: TrackForge <noreply@example.com>
 
 jobs:
   lint-test:

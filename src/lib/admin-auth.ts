@@ -3,8 +3,7 @@ import { cookies } from "next/headers";
 import { timingSafeStringEqual } from "./timing-safe-compare";
 
 // A single hardcoded operator identity (env vars only, never a database
-// row) -- deliberately separate from the anonymous no-accounts model the
-// rest of the app uses (viewerId/authorId cookies, editToken per track).
+// row) -- deliberately separate from player accounts (lib/auth).
 // Credentials are the user's own choice, set via ADMIN_USERNAME/
 // ADMIN_PASSWORD; never hardcoded here.
 export const ADMIN_SESSION_COOKIE = "trackforge-admin-session";

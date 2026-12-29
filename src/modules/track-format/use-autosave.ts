@@ -6,11 +6,11 @@ import { useSaveTrack } from "./use-save-track";
 
 const AUTOSAVE_DEBOUNCE_MS = 4000;
 
-/** `enabled` is false for the daily challenge, which is system-owned -- the
- * server refuses to PATCH it at all (see api/tracks/[slug]/route.ts), so
- * subscribing would only ever produce requests that come back 403. */
-export function useAutosave(isAdmin = false, enabled = true) {
-  const saveTrack = useSaveTrack(isAdmin);
+/** `enabled` is false whenever a save is known to be refused (signed out,
+ * someone else's track, the system-owned daily challenge), so editing one of
+ * those doesn't fire a stream of failing requests. */
+export function useAutosave(enabled: boolean) {
+  const saveTrack = useSaveTrack();
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {

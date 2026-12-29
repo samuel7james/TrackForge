@@ -1,6 +1,8 @@
 import { Suspense } from "react";
 import { EditorView } from "@/modules/editor/editor-view";
 import { isAdminSessionValid } from "@/lib/admin-auth";
+import { getCurrentUser } from "@/lib/auth/session";
+import { prisma } from "@/lib/prisma";
 
 interface ExistingTrackEditorPageProps {
   params: Promise<{ slug: string }>;
@@ -15,9 +17,18 @@ export default async function ExistingTrackEditorPage({
   // routes are the real boundary (see route.ts's own isAdminSessionValid
   // check), this only decides whether the editor UI should even try.
   const isAdmin = await isAdminSessionValid();
+  const user = await getCurrentUser();
+  const track = user
+    ? await prisma.track.findUnique({ where: { slug }, select: { ownerId: true } })
+    : null;
   return (
     <Suspense fallback={null}>
-      <EditorView slug={slug} isAdmin={isAdmin} />
+      <EditorView
+        slug={slug}
+        isAdmin={isAdmin}
+        username={user?.username ?? null}
+        ownsTrack={user !== null && track?.ownerId === user.id}
+      />
     </Suspense>
   );
 }

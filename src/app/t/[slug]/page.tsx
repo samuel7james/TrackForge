@@ -1,5 +1,4 @@
 import { notFound } from "next/navigation";
-import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { safeParseTrackDocument } from "@/modules/track-format/validate";
 import { estimateLapTimeMs } from "@/modules/track-format/estimate-lap-time";
@@ -7,7 +6,7 @@ import { PublicTrackActions } from "@/modules/track/public-track-actions";
 import { TrackEngagement } from "@/modules/track/track-engagement";
 import { Leaderboard, type LeaderboardOwnEntry } from "@/modules/track/leaderboard";
 import { DIFFICULTY_LABELS } from "@/modules/track/difficulty-labels";
-import { VIEWER_ID_COOKIE } from "@/lib/anonymous-id";
+import { getViewer, isOwnRow, ownRows } from "@/lib/auth/viewer";
 import { BackButton } from "@/components/ui/back-button";
 
 const LEADERBOARD_TOP_N = 20;
@@ -39,6 +38,7 @@ export default async function PublicTrackPage({ params }: PublicTrackPageProps) 
       name: true,
       description: true,
       authorId: true,
+      ownerId: true,
       isPublished: true,
       likeCount: true,
       document: true,
@@ -50,18 +50,11 @@ export default async function PublicTrackPage({ params }: PublicTrackPageProps) 
   const estimatedLapTimeMs = parsed.success ? estimateLapTimeMs(parsed.data.track.cells) : null;
   const difficulty = parsed.success ? parsed.data.meta.difficulty : "beginner";
 
-  // Reads the cookie middleware.ts already guaranteed exists -- deliberately
-  // NOT getOrCreateAnonymousId here, since Server Components can only read
-  // cookies (calling .set() from one throws); an empty fallback just means
-  // "not liked yet," never a crash.
-  const viewerId = (await cookies()).get(VIEWER_ID_COOKIE)?.value ?? "";
+  const viewer = await getViewer();
+  const ownsTrack = viewer.user !== null && track.ownerId === viewer.user.id;
   const [initialLike, comments, topLapRecords] = track.isPublished
     ? await Promise.all([
-        viewerId
-          ? prisma.like.findUnique({
-              where: { trackId_viewerId: { trackId: track.id, viewerId } },
-            })
-          : null,
+        prisma.like.findFirst({ where: { trackId: track.id, ...ownRows(viewer) }, select: { id: true } }),
         prisma.comment.findMany({
           where: { trackId: track.id },
           orderBy: { createdAt: "desc" },
@@ -71,7 +64,7 @@ export default async function PublicTrackPage({ params }: PublicTrackPageProps) 
           where: { trackId: track.id },
           orderBy: { timeMs: "asc" },
           take: LEADERBOARD_TOP_N,
-          select: { displayName: true, timeMs: true, viewerId: true },
+          select: { displayName: true, timeMs: true, userId: true, viewerId: true },
         }),
       ])
     : [null, [], []];
@@ -81,9 +74,9 @@ export default async function PublicTrackPage({ params }: PublicTrackPageProps) 
   // here rather than via an internal fetch, since it's the same request's
   // Server Component render.
   let ownLapRecord: LeaderboardOwnEntry | null = null;
-  if (track.isPublished && viewerId && !topLapRecords.some((r) => r.viewerId === viewerId)) {
-    const mine = await prisma.lapRecord.findUnique({
-      where: { trackId_viewerId: { trackId: track.id, viewerId } },
+  if (track.isPublished && !topLapRecords.some((r) => isOwnRow(viewer, r))) {
+    const mine = await prisma.lapRecord.findFirst({
+      where: { trackId: track.id, ...ownRows(viewer) },
       select: { displayName: true, timeMs: true },
     });
     if (mine) {
@@ -130,12 +123,12 @@ export default async function PublicTrackPage({ params }: PublicTrackPageProps) 
         </div>
       </dl>
 
-      <PublicTrackActions slug={slug} name={track.name} isPublished={track.isPublished} />
+      <PublicTrackActions slug={slug} name={track.name} isPublished={track.isPublished} ownsTrack={ownsTrack} />
 
       {track.isPublished && (
         // Plain <a>, not next/link -- see track-card.tsx's note.
         <a
-          href={`/creator/${track.authorId}`}
+          href={`/creator/${track.ownerId ?? track.authorId}`}
           className="w-fit text-sm text-muted-foreground hover:text-foreground"
         >
           More tracks by this creator →
@@ -148,15 +141,17 @@ export default async function PublicTrackPage({ params }: PublicTrackPageProps) 
             rank: i + 1,
             displayName: r.displayName,
             timeMs: r.timeMs,
-            isViewer: r.viewerId === viewerId,
+            isViewer: isOwnRow(viewer, r),
           }))}
           own={ownLapRecord}
+          signInNext={viewer.user ? null : `/t/${slug}`}
         />
       )}
 
       {track.isPublished && (
         <TrackEngagement
           slug={slug}
+          username={viewer.user?.username ?? null}
           initialLiked={Boolean(initialLike)}
           initialLikeCount={track.likeCount}
           initialComments={comments.map((comment) => ({

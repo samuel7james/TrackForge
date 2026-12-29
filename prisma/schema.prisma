@@ -16,49 +16,56 @@ datasource db {
 }
 
 model Track {
-  id          String   @id @default(cuid())
-  slug        String   @unique
+  id          String @id @default(cuid())
+  slug        String @unique
   name        String
-  description String   @default("")
+  description String @default("")
 
-  // Anonymous-creator model (PROJECT_PLAN.md §8, permanent as of Milestone 3 --
-  // no accounts, ever). authorId is a stable per-browser id read from a cookie
-  // (see lib/anonymous-id.ts), the same value across every track that browser
-  // creates -- what a Phase 19 creator page groups by.
-  authorId    String
-  editToken   String
+  // Groups tracks on a creator page. Historically a per-browser cookie id;
+  // since accounts, the creating account's id. Public either way (it is in
+  // creator URLs), so never proof of ownership -- that is ownerId.
+  authorId  String
+  editToken String
+
+  // The account that owns this track, once someone has proved ownership by
+  // presenting its editToken (see api/auth/claim-legacy). Null for every
+  // track nobody has claimed. SetNull, not Cascade: deleting an account must
+  // never delete a published track other people race on.
+  ownerId String?
+  owner   User?   @relation(fields: [ownerId], references: [id], onDelete: SetNull)
 
   // The current TrackDocument (see modules/track-format/schema.ts). Validated with Zod
   // at every read/write boundary — Prisma only guarantees it's valid JSON, not a valid document.
-  document    Json
+  document Json
 
-  isPublished Boolean  @default(false)
+  isPublished Boolean @default(false)
 
   // Discovery (Phase 17). playCount increments once per visitor Play from the
   // public track page (see api/tracks/[slug]/play) -- not incremented for the
   // owner's own in-editor test plays, so it reflects real external interest.
-  playCount   Int      @default(0)
-  tags        String[] @default([])
+  playCount Int      @default(0)
+  tags      String[] @default([])
 
   // Denormalized from Like rows (Phase 18), same reasoning as playCount --
   // cheap to sort/index on, kept in sync inside the like-toggle transaction.
-  likeCount   Int      @default(0)
+  likeCount Int @default(0)
 
   // Denormalized from document.meta.difficulty, same reasoning/pattern as
   // name/description/tags below (kept in sync in the PATCH route) -- added
   // so Discover/creator-page cards can select just this instead of the
   // entire (unbounded) `document` JSON blob just to show one word per card.
-  difficulty  String   @default("beginner")
+  difficulty String @default("beginner")
 
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  versions    TrackVersion[]
-  likes       Like[]
-  comments    Comment[]
-  lapRecords  LapRecord[]
+  versions   TrackVersion[]
+  likes      Like[]
+  comments   Comment[]
+  lapRecords LapRecord[]
 
   @@index([authorId])
+  @@index([ownerId])
   @@index([isPublished, createdAt])
   @@index([isPublished, playCount])
   @@index([isPublished, likeCount])
@@ -77,37 +84,45 @@ model TrackVersion {
   @@index([trackId])
 }
 
-// Phase 18 (anonymous engagement, no accounts -- PROJECT_PLAN.md §8). One row
-// per (track, viewerId); the unique constraint IS the "one like per browser"
-// rule, not application logic re-checking it.
+// One row per (track, account); the unique constraint IS the "one like per
+// account" rule, not application logic re-checking it.
 model Like {
   id        String   @id @default(cuid())
   trackId   String
   track     Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
   viewerId  String
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   createdAt DateTime @default(now())
 
   @@unique([trackId, viewerId])
+  // One like per account. Unclaimed legacy rows have a null userId, which
+  // Postgres never counts as a duplicate.
+  @@unique([trackId, userId])
+  @@index([userId])
   // The unique above leads with trackId, so it can't serve a viewerId-only
   // lookup -- which is exactly what deleting a player does (see
   // api/admin/players/[id]), leaving it a full table scan without this.
   @@index([viewerId])
 }
 
-// Freeform display name instead of an account (§8) -- no login to gate abuse,
-// so keep the body short and rely on Phase 20's rate limiting, not on this
-// model, to control spam volume.
+// displayName is the account's username at the time of posting.
 model Comment {
   id          String   @id @default(cuid())
   trackId     String
   track       Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
   displayName String
+  // Null on every comment written before accounts. Never backfilled by
+  // matching displayName: a name proves nothing about who typed it.
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   body        String
   createdAt   DateTime @default(now())
 
   @@index([trackId, createdAt])
-  // Comment has no viewerId column, so a player's name is the only link
-  // back to them -- deleting a player matches on it (see
+  @@index([userId])
+  // A pre-accounts comment has no userId, so the name is the only link back
+  // to its player -- deleting a player matches on it (see
   // api/admin/players/[id]).
   @@index([displayName])
 }
@@ -116,23 +131,24 @@ model Comment {
 // personal best -- the world record for a track is just MIN(timeMs) across
 // its rows, not a separate denormalized field, since it's cheap to
 // aggregate on demand and there's no hot path calling it per-frame.
-// displayName is stored per-row (not joined from elsewhere -- there's no
-// "elsewhere," no accounts) and only updated when timeMs itself improves,
-// same anonymous-identity trade-off as Comment.displayName: it can go
-// stale if the viewer renames themselves without setting a new best, which
-// is accepted rather than engineered around.
+// displayName is stored per-row: legacy rows have no account to join to.
 model LapRecord {
   id          String   @id @default(cuid())
   trackId     String
   track       Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
   viewerId    String
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   displayName String
   timeMs      Int
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   @@unique([trackId, viewerId])
+  // One personal best per account; null (unclaimed) rows are exempt.
+  @@unique([trackId, userId])
   @@index([trackId, timeMs])
+  @@index([userId])
   // Same trackId-leading problem as Like's: needed both by the player
   // cascade delete and by the admin dashboard's per-viewer groupBy.
   @@index([viewerId])
@@ -163,6 +179,10 @@ model DailyChallengeLayout {
   @@index([createdAt])
 }
 
+// LEGACY: names claimed before accounts. Nothing writes here any more; it
+// keeps those names reserved for the browser that can still register them
+// (see api/auth/register).
+//
 // A racer's chosen name, claimed globally -- one row per viewer, `name`
 // itself unique so no two browsers can hold the same racer name at once.
 // Renaming updates this same row (frees the old name for someone else to
@@ -177,4 +197,61 @@ model DisplayName {
   viewerId  String   @unique
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+// A real account, so one person can be the same racer on every device.
+// Every write (laps, likes, comments, tracks) belongs to one; driving needs
+// none. The anonymous ids above only identify rows from before accounts.
+model User {
+  id           String   @id @default(cuid())
+  // Doubles as the public racer name -- one unique-name concept, not two
+  // kept in sync. Stored exactly as typed.
+  username     String   @unique
+  // Case-folded, Unicode-normalized form of `username` (see
+  // lib/auth/username.ts). This is the constraint that stops "samuel" from
+  // impersonating "Samuel", and what login looks up.
+  usernameKey  String   @unique
+  passwordHash String
+  // Lowercase, optional, private. Only ever set once a link sent to it was
+  // opened, because whoever reads this inbox can reset the password.
+  email        String?  @unique
+  createdAt    DateTime @default(now())
+
+  sessions    Session[]
+  emailTokens EmailToken[]
+  tracks      Track[]
+  lapRecords  LapRecord[]
+  likes       Like[]
+  comments    Comment[]
+}
+
+// Database-backed, unlike the admin's stateless cookie: with many users, a
+// logout or a stolen cookie has to be revocable one session at a time.
+// A link emailed to someone: "confirm" sets User.email to `email`, "reset"
+// allows one new password. Rows are deleted as they're used.
+model EmailToken {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose   String
+  email     String
+  // SHA-256 of the token in the link, for the same reason as Session's.
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // SHA-256 of the cookie value. The raw token is never stored, so a
+  // leaked database can't be replayed as live logins.
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
 }

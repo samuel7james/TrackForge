@@ -32,7 +32,8 @@ import { buildWallColliders, createSphereBody } from "./physics";
 import { SmokeTrails } from "./particles";
 import { DriftMarks } from "./drift-marks";
 import { GameAudio } from "./audio";
-import { LapTimer, clearStoredBestLap } from "./lap-timer";
+import { DAILY_CHALLENGE_SLUG } from "@/lib/daily-challenge-slug";
+import { LapTimer, clearStoredBestLap, formatLapTime } from "./lap-timer";
 import { SessionStats } from "./session-stats";
 import { GhostRecorder } from "./ghost-recorder";
 import { loadGhost, saveGhost, clearGhost, GhostPlayer } from "./ghost-playback";
@@ -50,10 +51,9 @@ export interface EngineOptions {
    * never the owner testing their own track from inside the editor, so a
    * leaderboard position can't be inflated by repeat in-editor testing. */
   submitLapTimes?: boolean;
-  /** Attached to leaderboard submissions -- always set by the time
-   * submitLapTimes is true, since track-editor.tsx gates entering Play
-   * mode at all behind DisplayNameGate. */
-  displayName?: string | null;
+  /** The signed-in account, or null for a guest. Guests drive exactly the
+   * same way; their laps just aren't submitted (see onLapComplete). */
+  username?: string | null;
   /** Trims several GPU-heavy render settings (shadows, bloom, MSAA, HDR
    * framebuffer, light-probe bake resolution, pixel ratio cap) that cost
    * much more on typical phone GPUs than they're worth there, and switches
@@ -65,13 +65,6 @@ export interface EngineOptions {
    * can switch to Camera.updateChase with the C key, regardless of this
    * flag. */
   mobileMode?: boolean;
-  /** Called if a lap-time submission comes back rejected for having no
-   * active display-name claim (see laptimes/route.ts's NEEDS_DISPLAY_NAME) --
-   * the stored name is stale (an admin removed the claim, or it predates
-   * the claim system), so the parent clears it and re-gates the next Play
-   * session behind DisplayNameGate rather than continuing to submit under
-   * a name that no longer resolves to anyone. */
-  onDisplayNameInvalid?: () => void;
   /** Aborted by engine-mount.tsx if the component unmounts while model
    * loading is still in flight, so createEngine can skip building the rest
    * of the scene/world/vehicle for a mount that's already gone. */
@@ -156,8 +149,7 @@ export async function createEngine(options: EngineOptions): Promise<EngineHandle
     mapCells = null,
     trackId = null,
     submitLapTimes = false,
-    displayName = null,
-    onDisplayNameInvalid,
+    username = null,
     mobileMode = false,
     signal,
   } = options;
@@ -231,6 +223,9 @@ export async function createEngine(options: EngineOptions): Promise<EngineHandle
   };
   window.addEventListener("resize", handleResize);
 
+  // hasRecord comes back null for a guest, meaning "unknown"; only a definite
+  // false may discard a ghost below.
+  //
   // Opened now, in parallel with model loading, so the token is in hand
   // long before any lap could finish and costs no extra wait. It carries
   // the server's timestamp for the elapsed-time check on submission (see
@@ -241,7 +236,7 @@ export async function createEngine(options: EngineOptions): Promise<EngineHandle
       ? fetch(`/api/tracks/${trackId}/session`, { method: "POST" })
           .then((res) => (res.ok ? res.json() : null))
           .then((data) =>
-            data ? { token: data.token ?? null, hasRecord: data.hasRecord === true } : null
+            data ? { token: data.token ?? null, hasRecord: data.hasRecord !== false } : null
           )
           .catch(() => null)
       : Promise.resolve(null);
@@ -495,6 +490,66 @@ export async function createEngine(options: EngineOptions): Promise<EngineHandle
   // `lapTimer.lap` frame-to-frame, rather than every feature that cares
   // about lap completion (session stats, and later ghost/leaderboard
   // submission) duplicating that diff itself.
+  // Overridden per-call rather than changing the site-wide default, which
+  // every other (non-driving) toast still wants: bottom-right (see
+  // layout.tsx's <Toaster>) is exactly where the steer-right button lives on
+  // touch, so a toast mid-corner silently ate the touches meant for it.
+  const toastOptions = mobileMode ? { position: "top-center" as const } : {};
+
+  function inviteToSignIn(title: string) {
+    const next = trackId === DAILY_CHALLENGE_SLUG ? "/challenge" : `/t/${trackId}`;
+    toast(title, {
+      ...toastOptions,
+      duration: 10_000,
+      description: "Sign in before you race and your best time goes on the leaderboard.",
+      // Leaves the race, by the driver's own click. Signing in mid-race
+      // couldn't save this lap anyway: the race was opened as a guest.
+      action: {
+        label: "Sign in",
+        // A real page load on purpose: it tears the whole engine down.
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+        onClick: () => window.location.assign(`/login?next=${encodeURIComponent(next)}`),
+      },
+    });
+  }
+
+  // A refused lap used to fail without a word, leaving the driver to find it
+  // missing from the track page later. One fixed id, so repeated failures
+  // update a single toast instead of stacking up during the race.
+  function warnLapNotSaved(reason?: string) {
+    if (disposed) return;
+    toast.error("That lap wasn't saved to the leaderboard", {
+      ...toastOptions,
+      id: "lap-not-saved",
+      description:
+        lapSessionToken && reason
+          ? reason
+          : "The leaderboard couldn't be reached. Reload the race to try again.",
+    });
+  }
+
+  // Shows a guest where their lap would have ranked. First lap of the
+  // session, then only when they beat it, so it doesn't nag every lap.
+  let guestBestMs = Infinity;
+  function showGuestRank(timeMs: number) {
+    if (timeMs >= guestBestMs) return;
+    guestBestMs = timeMs;
+    fetch(`/api/tracks/${trackId}/leaderboard`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (disposed || !data) return;
+        const entries: { timeMs: number }[] = data.entries;
+        const faster = entries.filter((entry) => entry.timeMs < timeMs).length;
+        const time = formatLapTime(timeMs / 1000);
+        // The list is only the top 20, so past its end the rank is unknown.
+        const isRanked = faster < entries.length || entries.length < 20;
+        inviteToSignIn(isRanked ? `${time} would rank #${faster + 1}` : `You set a ${time}`);
+      })
+      .catch(() => {
+        // Silent -- same as a failed submission, never interrupts the drive.
+      });
+  }
+
   function onLapComplete() {
     if (lapTimer.lastLap !== null) {
       sessionStats.recordLap(Math.round(lapTimer.lastLap * 1000), lapTimer.lastLapWasBest);
@@ -505,39 +560,34 @@ export async function createEngine(options: EngineOptions): Promise<EngineHandle
         ghostPlayer.setSamples(samples);
       }
 
-      if (submitLapTimes && trackId && displayName) {
-        const timeMs = Math.round(lapTimer.lastLap * 1000);
+      const timeMs = Math.round(lapTimer.lastLap * 1000);
+      if (submitLapTimes && trackId && !username) {
+        showGuestRank(timeMs);
+      } else if (submitLapTimes && trackId) {
         fetch(`/api/tracks/${trackId}/laptimes`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ timeMs, displayName, sessionToken: lapSessionToken }),
+          body: JSON.stringify({ timeMs, sessionToken: lapSessionToken }),
         })
           .then(async (res) => {
-            const data = await res.json();
+            const data = await res.json().catch(() => null);
             if (!res.ok) {
-              if (data?.code === "NEEDS_DISPLAY_NAME") onDisplayNameInvalid?.();
+              // Signed out since the race began (here or by an expired session).
+              if (data?.code === "NEEDS_ACCOUNT") inviteToSignIn("You're signed out, so that lap wasn't saved");
+              else warnLapNotSaved(data?.error);
               return;
             }
             // Only on a response the server actually accepted -- this is
             // what later distinguishes "my time was deleted" from "I never
             // had one" (see the invalidation above and its own comment).
             markLapSubmitted(trackId, cellsFingerprint);
-            // Default toast position is bottom-right (see layout.tsx's
-            // <Toaster>) -- exactly where the steer-right button lives on
-            // touch (touch-controls-overlay.tsx), so a toast popping up
-            // mid-corner silently ate the touches meant for that button.
-            // Overridden per-call rather than changing the site-wide
-            // default, which every other (non-driving) toast still wants.
-            const toastOptions = mobileMode ? { position: "top-center" as const } : undefined;
             if (data.isNewPersonalBest && data.worldRecordMs === timeMs) {
               toast.success("New world record!", toastOptions);
             } else if (data.isNewPersonalBest) {
               toast.success("New personal best — leaderboard updated", toastOptions);
             }
           })
-          .catch(() => {
-            // Silent -- a failed leaderboard submission shouldn't interrupt the drive.
-          });
+          .catch(() => warnLapNotSaved());
       }
     }
 

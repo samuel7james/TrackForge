@@ -13,20 +13,34 @@ interface EditorViewProps {
    * app/editor/[slug]/page.tsx. Irrelevant for a brand-new track (no slug
    * yet), where the creator becomes the owner the normal way. */
   isAdmin?: boolean;
+  /** Signed-in account, or null -- also only knowable server-side. */
+  username: string | null;
+  /** Whether that account owns this track. */
+  ownsTrack?: boolean;
 }
 
 // New tracks (no slug yet) always use the tile-based editor. For an
 // existing slug, the document is fetched once here rather than inside
 // TrackEditor itself, so a track saved in an unsupported format can show a
 // clear message instead of a runtime crash.
-export function EditorView({ slug, isAdmin = false }: EditorViewProps) {
+export function EditorView({ slug, isAdmin = false, username, ownsTrack = false }: EditorViewProps) {
   if (!slug) {
-    return <TrackEditor slug={null} />;
+    return <TrackEditor slug={null} username={username} />;
   }
-  return <ExistingTrackEditorView slug={slug} isAdmin={isAdmin} />;
+  return <ExistingTrackEditorView slug={slug} isAdmin={isAdmin} username={username} ownsTrack={ownsTrack} />;
 }
 
-function ExistingTrackEditorView({ slug, isAdmin }: { slug: string; isAdmin: boolean }) {
+function ExistingTrackEditorView({
+  slug,
+  isAdmin,
+  username,
+  ownsTrack,
+}: {
+  slug: string;
+  isAdmin: boolean;
+  username: string | null;
+  ownsTrack: boolean;
+}) {
   const [trackDocument, setTrackDocument] = useState<TrackDocument | null>(null);
   const [isPublished, setIsPublished] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -96,6 +110,8 @@ function ExistingTrackEditorView({ slug, isAdmin }: { slug: string; isAdmin: boo
       autoplay={autoplay}
       initiallyPublished={isPublished}
       isAdmin={isAdmin}
+      username={username}
+      ownsTrack={ownsTrack}
     />
   );
 }

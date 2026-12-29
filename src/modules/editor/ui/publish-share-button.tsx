@@ -23,18 +23,15 @@ interface PublishIssue {
 }
 
 // Publish makes a track visible on Discover and gives it a real, shareable
-// `/t/{slug}` link -- before this, only the owning browser (via its
-// localStorage edit token) can even open it. Reads `slug`/`name` from the
+// `/t/{slug}` link -- before this, it stays a draft. Reads `slug`/`name` from the
 // store rather than a prop so they reflect a slug just assigned by the very
 // first Save, not whatever was true when this component first mounted.
 export function PublishShareButton({
   initiallyPublished,
   saveTrack,
-  isAdmin = false,
 }: {
   initiallyPublished: boolean;
   saveTrack: () => Promise<void>;
-  isAdmin?: boolean;
 }) {
   const slug = useTrackStore((s) => s.document.meta.slug);
   const name = useTrackStore((s) => s.document.meta.name);
@@ -55,14 +52,8 @@ export function PublishShareButton({
   const shareUrl = `${window.location.origin}/t/${slug}`;
 
   const handlePublish = async () => {
-    // Same admin bypass as use-save-track.ts -- a missing local token only
-    // blocks a non-admin; the admin session cookie authorizes the request
-    // server-side instead.
+    // See use-save-track.ts: only set for a track from before accounts.
     const editToken = localStorage.getItem(editTokenStorageKey(slug));
-    if (!editToken && !isAdmin) {
-      toast.error("This browser doesn't have edit permissions for this track");
-      return;
-    }
     setIsPublishing(true);
     try {
       // Persist the name (and any other pending edits) before flipping the
@@ -87,8 +78,8 @@ export function PublishShareButton({
       }
       setIsPublished(true);
       toast.success("Track published");
-    } catch {
-      toast.error("Failed to publish track");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to publish track");
     } finally {
       setIsPublishing(false);
     }

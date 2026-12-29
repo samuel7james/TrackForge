@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-// Not part of the anonymous no-accounts model everywhere else in the app --
+// Separate from player accounts --
 // a single hardcoded operator identity (env vars, see lib/admin-auth.ts).
 export default function AdminLoginPage() {
   const router = useRouter();

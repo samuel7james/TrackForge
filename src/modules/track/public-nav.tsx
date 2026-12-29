@@ -6,6 +6,7 @@ const LINKS = [
   { href: "/challenge", label: "Challenge" },
   { href: "/bookmarks", label: "Bookmarks" },
   { href: "/my-tracks", label: "My tracks" },
+  { href: "/account", label: "Account" },
 ] as const;
 
 // Shared across Discover/creator/bookmarks pages -- none of Milestone 3's
