@@ -43,11 +43,13 @@ export function clearSubmittedLapMark(trackId: string | null, cellsFingerprint: 
 }
 
 const RESET_KEY = "racing.reset";
-const RESET_ID = "2026-12-29";
+const RESET_ID = "2026-12-29.2";
 
 // Every leaderboard was wiped on this date, but the ghosts and best laps from
-// before it carry no record id, so the check above can't reach them. Clears
-// them once per browser. Change the date to do it again.
+// before it carry no record id, so the check above can't reach them. Nor can
+// it spot a guest's lap saved over an account's, from when guests' laps were
+// still saved (the ".2"). Clears them once per browser. Change the id to do
+// it again.
 export function clearLapsFromBeforeReset() {
   try {
     if (localStorage.getItem(RESET_KEY) === RESET_ID) return;
