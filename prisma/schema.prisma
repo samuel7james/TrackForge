@@ -12,7 +12,7 @@ datasource db {
   // production; migrations need a direct (unpooled) connection instead. Both
   // point at the same local Postgres in dev (see .env.example) -- this only
   // matters once Phase 20's production database is wired up.
-  directUrl = env("DIRECT_URL")
+  directUrl = env("DATABASE_URL_UNPOOLED")
 }
 
 model Track {

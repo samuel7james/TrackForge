@@ -107,9 +107,9 @@ via a derived subkey, lap-session tokens (`src/lib/lap-session.ts`). Generate:
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-The `DATABASE_URL` / `DIRECT_URL` defaults in `.env.example` already match the
+The `DATABASE_URL` / `DATABASE_URL_UNPOOLED` defaults in `.env.example` already match the
 docker-compose container. Locally both are the same value; in production
-`DATABASE_URL` is pooled and `DIRECT_URL` is not.
+`DATABASE_URL` is pooled and `DATABASE_URL_UNPOOLED` is not.
 
 ### Verification commands
 
