@@ -4,7 +4,7 @@
 // test` (the unit suite). Run against a local production build:
 //
 //   docker compose up -d
-//   DATABASE_URL=... DIRECT_URL=... ADMIN_USERNAME=audit ADMIN_PASSWORD=audit-local-pw \
+//   DATABASE_URL=... DATABASE_URL_UNPOOLED=... ADMIN_USERNAME=audit ADMIN_PASSWORD=audit-local-pw \
 //     ADMIN_SESSION_SECRET=<32+ chars> npx next build && npx next start -p 3100
 //   BASE_URL=http://localhost:3100 node test/integration.mjs
 //
