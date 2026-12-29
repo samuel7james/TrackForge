@@ -379,6 +379,15 @@ if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD) {
   const admin = login.headers.getSetCookie().find((c) => c.startsWith("trackforge-admin-session="))?.split(";")[0] ?? "";
   const page = await req("GET", "/admin", { h: { cookie: admin } });
   check("ADMIN", "the dashboard lists accounts", page.status === 200 && page.text.includes("troll-" + T));
+  // A like from before accounts, by a visitor who never picked a name.
+  const orphan = await db.like.create({ data: { trackId: t.id, viewerId: randomUUID() } });
+  await db.track.update({ where: { id: t.id }, data: { likeCount: { increment: 1 } } });
+  const unlike = (cookie) => req("DELETE", `/api/admin/likes/${orphan.id}`, { h: { cookie } });
+  check("ADMIN", "deleting a like needs an admin session", (await unlike(troll)).status === 401);
+  const unlikes = await Promise.all([1, 2, 3].map(() => unlike(admin)));
+  check("ADMIN", "deleting a like removes just that one and counts it once",
+    unlikes.map((r) => r.status).sort().join() === "200,404,404" &&
+    (await db.like.count({ where: { trackId: t.id } })) === 1 && (await db.track.findUnique({ where: { id: t.id } })).likeCount === 1);
   const gone = await req("DELETE", `/api/admin/users/${user.id}`, { h: { cookie: admin } });
   const track = await db.track.findUnique({ where: { id: t.id }, include: { _count: { select: { likes: true, comments: true } } } });
   check("ADMIN", "deleting an account removes its content, keeps its tracks and signs it out",

@@ -15,6 +15,7 @@ import { AdminTrackActions } from "./admin-track-actions";
 import { AdminCommentActions } from "./admin-comment-actions";
 import { AdminPlayerActions } from "./admin-player-actions";
 import { AdminLapTimeActions } from "./admin-laptime-actions";
+import { AdminLikeActions } from "./admin-like-actions";
 import { LogoutButton } from "./logout-button";
 
 function formatDate(date: Date): string {
@@ -362,6 +363,7 @@ export default async function AdminDashboardPage() {
                 <th className="p-3 font-medium">Player</th>
                 <th className="p-3 font-medium">Track</th>
                 <th className="p-3 font-medium">Date</th>
+                <th className="p-3 font-medium">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -376,6 +378,9 @@ export default async function AdminDashboardPage() {
                     </a>
                   </td>
                   <td className="p-3 text-muted-foreground">{formatDate(like.createdAt)}</td>
+                  <td className="p-3">
+                    <AdminLikeActions id={like.id} />
+                  </td>
                 </tr>
               ))}
             </tbody>
