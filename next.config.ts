@@ -55,7 +55,7 @@ const nextConfig: NextConfig = {
           // Next's inline bootstrap and the WebGL/worker/audio pipeline would
           // need a nonce-based policy built and tested against the real bundle
           // first (a wrong one fails as a blank page, not a console warning) --
-          // tracked as a follow-up, see SECURITY.md. object-src/base-uri/
+          // tracked as a follow-up. object-src/base-uri/
           // form-action are safe to enforce now: nothing here embeds plugins,
           // rewrites <base>, or posts a form cross-origin.
           {
