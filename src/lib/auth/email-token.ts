@@ -37,16 +37,18 @@ export async function sendEmailLink(
   email: string
 ): Promise<boolean> {
   const now = Date.now();
-  const recent = await prisma.emailToken.count({
-    where: { userId: user.id, createdAt: { gt: new Date(now - HOUR_MS) } },
-  });
-  if (recent >= MAX_PER_HOUR) return false;
-
   const kind = KINDS[purpose];
   const token = randomBytes(32).toString("hex");
-  await prisma.$transaction([
-    prisma.emailToken.deleteMany({ where: { userId: user.id, expiresAt: { lt: new Date(now) } } }),
-    prisma.emailToken.create({
+  const allowed = await prisma.$transaction(async (tx) => {
+    // Locks the account's row, so requests arriving together count one at a
+    // time instead of all reading the same total and all passing.
+    await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${user.id} FOR UPDATE`;
+    const recent = await tx.emailToken.count({
+      where: { userId: user.id, createdAt: { gt: new Date(now - HOUR_MS) } },
+    });
+    if (recent >= MAX_PER_HOUR) return false;
+    await tx.emailToken.deleteMany({ where: { userId: user.id, expiresAt: { lt: new Date(now) } } });
+    await tx.emailToken.create({
       data: {
         userId: user.id,
         purpose,
@@ -54,8 +56,11 @@ export async function sendEmailLink(
         tokenHash: hashEmailToken(token),
         expiresAt: new Date(now + kind.lifetimeMs),
       },
-    }),
-  ]);
+    });
+    return true;
+  });
+  if (!allowed) return false;
+
   // After "#", so the token never reaches server logs or a Referer header.
   await sendEmail(email, kind.subject, kind.text(user.username, `${emailLinkOrigin()}${kind.path}#${token}`));
   return true;

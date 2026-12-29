@@ -359,7 +359,8 @@ const count = () => Promise.all([db.like.count(), db.lapRecord.count(), db.comme
   check("RESET", "malformed bodies are a 400, not a 500",
     (await Promise.all([post("/api/auth/reset-password", { token: { a: 1 }, password: fresh }), post("/api/auth/email/confirm", null), post("/api/auth/forgot-password", { email: ["x"] })])).every((r) => r.status === 400));
   const flood = inbox.length;
-  for (let i = 0; i < 8; i++) await post("/api/auth/forgot-password", { email });
+  // All at once: one after another would miss a cap that's checked too early.
+  await Promise.all(Array.from({ length: 15 }, () => post("/api/auth/forgot-password", { email })));
   await new Promise((r) => setTimeout(r, 1000));
   check("RESET", "one inbox can't be flooded", inbox.length - flood <= 5);
   const page = await req("GET", `/creator/${(await userRow()).id}`);
@@ -379,6 +380,15 @@ if (process.env.ADMIN_USERNAME && process.env.ADMIN_PASSWORD) {
   const admin = login.headers.getSetCookie().find((c) => c.startsWith("trackforge-admin-session="))?.split(";")[0] ?? "";
   const page = await req("GET", "/admin", { h: { cookie: admin } });
   check("ADMIN", "the dashboard lists accounts", page.status === 200 && page.text.includes("troll-" + T));
+  // A like from before accounts, by a visitor who never picked a name.
+  const orphan = await db.like.create({ data: { trackId: t.id, viewerId: randomUUID() } });
+  await db.track.update({ where: { id: t.id }, data: { likeCount: { increment: 1 } } });
+  const unlike = (cookie) => req("DELETE", `/api/admin/likes/${orphan.id}`, { h: { cookie } });
+  check("ADMIN", "deleting a like needs an admin session", (await unlike(troll)).status === 401);
+  const unlikes = await Promise.all([1, 2, 3].map(() => unlike(admin)));
+  check("ADMIN", "deleting a like removes just that one and counts it once",
+    unlikes.map((r) => r.status).sort().join() === "200,404,404" &&
+    (await db.like.count({ where: { trackId: t.id } })) === 1 && (await db.track.findUnique({ where: { id: t.id } })).likeCount === 1);
   const gone = await req("DELETE", `/api/admin/users/${user.id}`, { h: { cookie: admin } });
   const track = await db.track.findUnique({ where: { id: t.id }, include: { _count: { select: { likes: true, comments: true } } } });
   check("ADMIN", "deleting an account removes its content, keeps its tracks and signs it out",
