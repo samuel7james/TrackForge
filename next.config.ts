@@ -1,6 +1,13 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Whether password reset can work (see lib/send-email.ts), so forms don't
+  // ask for an email nothing would use. Only this flag reaches the browser,
+  // never the key. Fixed at build time: redeploy after adding the variables.
+  env: {
+    EMAIL_ENABLED: process.env.RESEND_API_KEY && process.env.EMAIL_FROM ? "1" : "",
+  },
+
   experimental: {
     // Every track/creator/discover page is real per-viewer data (which
     // track, whose likes, whose leaderboard) -- the client Router Cache's

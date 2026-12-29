@@ -8,6 +8,8 @@ import { Label } from "@/components/ui/label";
 import { MAX_EMAIL_LENGTH } from "@/lib/auth/email";
 import { MAX_PASSWORD_LENGTH, MAX_USERNAME_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/auth/username";
 
+const EMAIL_ENABLED = process.env.EMAIL_ENABLED === "1";
+
 export type AuthMode = "login" | "register";
 
 /** Just the form: the /login and /register pages and the editor's sign-in
@@ -84,9 +86,10 @@ export function AuthForm({
         {isRegister && (
           <p className="text-xs text-muted-foreground">
             At least {MIN_PASSWORD_LENGTH} characters.
+            {!EMAIL_ENABLED && " There's no password reset yet, so save it somewhere safe."}
           </p>
         )}
-        {!isRegister && (
+        {!isRegister && EMAIL_ENABLED && (
           // A new tab, because the editor's dialog sits over an unsaved track.
           <a
             href="/forgot-password"
@@ -97,7 +100,7 @@ export function AuthForm({
           </a>
         )}
       </div>
-      {isRegister && (
+      {isRegister && EMAIL_ENABLED && (
         <div className="flex flex-col gap-2">
           <Label htmlFor="email">Email (optional)</Label>
           <Input

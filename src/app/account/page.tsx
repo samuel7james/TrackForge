@@ -56,10 +56,12 @@ export default async function AccountPage() {
         <h2 className="text-lg font-semibold tracking-tight">From this browser</h2>
         <ClaimBrowserData racerName={racer?.name ?? null} laps={browserLaps} likes={browserLikes} />
       </section>
-      <section className="flex flex-col gap-3">
-        <h2 className="text-lg font-semibold tracking-tight">Password reset email</h2>
-        <RecoveryEmail email={account?.email ?? null} pending={pending?.email ?? null} />
-      </section>
+      {process.env.EMAIL_ENABLED === "1" && (
+        <section className="flex flex-col gap-3">
+          <h2 className="text-lg font-semibold tracking-tight">Password reset email</h2>
+          <RecoveryEmail email={account?.email ?? null} pending={pending?.email ?? null} />
+        </section>
+      )}
       <div>
         <SignOutButton />
       </div>
