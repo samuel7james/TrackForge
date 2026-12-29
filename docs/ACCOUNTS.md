@@ -3,8 +3,10 @@
 **This document is written to be handed to a coding agent.** Point Claude Code at
 this file and it should be able to start work without further context.
 
-Status: **phases 0–2 implemented.** **Phase 3 is a one-way door and requires
-explicit human approval before starting** (see §9).
+Status: **phases 0–3 implemented; phase 3 was explicitly approved.** The parts
+of phase 4 that the cutover needs are done too: session-based reads, My tracks
+by owner, and admin account removal. Still open: `/racer/[username]`, phase 5
+(dropping the old columns) and phase 6 (email).
 
 Where the implementation deliberately differs from the plan below:
 
@@ -18,6 +20,15 @@ Where the implementation deliberately differs from the plan below:
 - **Claiming is a separate, explicit, repeatable step** on `/account`, so
   signing in on a shared computer never takes someone else's records.
 - **`User.usernameKey`** (normalized, case-folded) is the real uniqueness rule.
+- **Guests get no lap token and no gate.** They drive immediately; after a lap
+  they see where it would have ranked. A token for them would be useless, since
+  it could never be redeemed.
+- **Claiming merges.** Where the account already has a lap or like on a track,
+  the faster lap wins and the duplicate like is removed.
+- **Account rows store `viewerId = "account:<id>"`** until phase 5 drops the
+  column, which is still NOT NULL.
+- **The admin edits by admin session**, as before, with no account needed.
+- **Publishing does not require an email**, because phase 6 does not exist yet.
 - **No `email` column yet.** It arrives with Phase 6, which can verify it.
 - `getCurrentUser()` lives in `lib/auth/session.ts`; `requireUser()` and a separate
   `current-user.ts` were not needed yet.
@@ -442,12 +453,12 @@ sees a truthful explanation rather than a silent failure.
 
 **Do not begin without explicit sign-off.** This is the one-way door.
 
-- [ ] Write paths require a session (401 otherwise) — see §6
-- [ ] `auth-gate.tsx` replaces `DisplayNameGate` in `track-editor.tsx`
-- [ ] Anonymous drivers can still drive and still get a lap session token
+- [x] Write paths require a session (401 otherwise) — see §6
+- [x] `auth-gate.tsx` replaces `DisplayNameGate` in `track-editor.tsx`
+- [x] Anonymous drivers can still drive and still get a lap session token
       (IP-rate-limited, §5.5) — they simply cannot submit
-- [ ] Show anonymous drivers what they are missing (§9.4)
-- [ ] Refuse login while the engine is running (§5.4)
+- [x] Show anonymous drivers what they are missing (§9.4)
+- [x] Refuse login while the engine is running (§5.4)
 
 **Done when:** an anonymous visitor can complete a lap via a shared link and is
 invited to sign up to save it; a logged-in user's time appears on the

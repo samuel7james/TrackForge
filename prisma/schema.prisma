@@ -21,10 +21,9 @@ model Track {
   name        String
   description String   @default("")
 
-  // Anonymous-creator model (PROJECT_PLAN.md §8, permanent as of Milestone 3 --
-  // no accounts, ever). authorId is a stable per-browser id read from a cookie
-  // (see lib/anonymous-id.ts), the same value across every track that browser
-  // creates -- what a Phase 19 creator page groups by.
+  // Groups tracks on a creator page. Historically a per-browser cookie id;
+  // since accounts, the creating account's id. Public either way (it is in
+  // creator URLs), so never proof of ownership -- that is ownerId.
   authorId    String
   editToken   String
 
@@ -85,9 +84,8 @@ model TrackVersion {
   @@index([trackId])
 }
 
-// Phase 18 (anonymous engagement, no accounts -- PROJECT_PLAN.md §8). One row
-// per (track, viewerId); the unique constraint IS the "one like per browser"
-// rule, not application logic re-checking it.
+// One row per (track, account); the unique constraint IS the "one like per
+// account" rule, not application logic re-checking it.
 model Like {
   id        String   @id @default(cuid())
   trackId   String
@@ -98,6 +96,9 @@ model Like {
   createdAt DateTime @default(now())
 
   @@unique([trackId, viewerId])
+  // One like per account. Unclaimed legacy rows have a null userId, which
+  // Postgres never counts as a duplicate.
+  @@unique([trackId, userId])
   @@index([userId])
   // The unique above leads with trackId, so it can't serve a viewerId-only
   // lookup -- which is exactly what deleting a player does (see
@@ -105,9 +106,7 @@ model Like {
   @@index([viewerId])
 }
 
-// Freeform display name instead of an account (§8) -- no login to gate abuse,
-// so keep the body short and rely on Phase 20's rate limiting, not on this
-// model, to control spam volume.
+// displayName is the account's username at the time of posting.
 model Comment {
   id          String   @id @default(cuid())
   trackId     String
@@ -122,8 +121,8 @@ model Comment {
 
   @@index([trackId, createdAt])
   @@index([userId])
-  // Comment has no viewerId column, so a player's name is the only link
-  // back to them -- deleting a player matches on it (see
+  // A pre-accounts comment has no userId, so the name is the only link back
+  // to its player -- deleting a player matches on it (see
   // api/admin/players/[id]).
   @@index([displayName])
 }
@@ -132,11 +131,7 @@ model Comment {
 // personal best -- the world record for a track is just MIN(timeMs) across
 // its rows, not a separate denormalized field, since it's cheap to
 // aggregate on demand and there's no hot path calling it per-frame.
-// displayName is stored per-row (not joined from elsewhere -- there's no
-// "elsewhere," no accounts) and only updated when timeMs itself improves,
-// same anonymous-identity trade-off as Comment.displayName: it can go
-// stale if the viewer renames themselves without setting a new best, which
-// is accepted rather than engineered around.
+// displayName is stored per-row: legacy rows have no account to join to.
 model LapRecord {
   id          String   @id @default(cuid())
   trackId     String
@@ -150,6 +145,8 @@ model LapRecord {
   updatedAt   DateTime @updatedAt
 
   @@unique([trackId, viewerId])
+  // One personal best per account; null (unclaimed) rows are exempt.
+  @@unique([trackId, userId])
   @@index([trackId, timeMs])
   @@index([userId])
   // Same trackId-leading problem as Like's: needed both by the player
@@ -182,6 +179,10 @@ model DailyChallengeLayout {
   @@index([createdAt])
 }
 
+// LEGACY: names claimed before accounts. Nothing writes here any more; it
+// keeps those names reserved for the browser that can still register them
+// (see api/auth/register).
+//
 // A racer's chosen name, claimed globally -- one row per viewer, `name`
 // itself unique so no two browsers can hold the same racer name at once.
 // Renaming updates this same row (frees the old name for someone else to
@@ -199,8 +200,8 @@ model DisplayName {
 }
 
 // A real account, so one person can be the same racer on every device.
-// Additive for now (docs/ACCOUNTS.md phases 0-2): the anonymous cookies
-// above still drive every write, and accounts only claim what they made.
+// Every write (laps, likes, comments, tracks) belongs to one; driving needs
+// none. The anonymous ids above only identify rows from before accounts.
 model User {
   id           String   @id @default(cuid())
   // Doubles as the public racer name -- one unique-name concept, not two

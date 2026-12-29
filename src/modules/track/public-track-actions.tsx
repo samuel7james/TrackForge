@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { Bookmark, Copy, Play } from "lucide-react";
+import { Bookmark, Copy, Pencil, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { editTokenStorageKey } from "@/modules/track-format/edit-token-storage";
 import { useIsBookmarked } from "@/modules/bookmarks/use-bookmarks";
@@ -12,21 +12,24 @@ interface PublicTrackActionsProps {
   slug: string;
   name: string;
   isPublished: boolean;
+  /** The signed-in account owns this track (decided on the server). */
+  ownsTrack: boolean;
 }
 
 const noSubscription = () => () => {};
 
-// Whether "you" are the owner is purely a client-side check (localStorage
-// holds the edit token; there's no server-side session in the anonymous
-// Milestone 1 model) -- see PROJECT_PLAN.md §8. useSyncExternalStore (rather
-// than an effect + setState) is the correct tool for reading a browser-only
-// API that also needs a safe SSR snapshot.
-export function PublicTrackActions({ slug, name, isPublished }: PublicTrackActionsProps) {
-  const isOwner = useSyncExternalStore(
+// Tracks from before accounts are recognized by the edit token their browser
+// still holds in localStorage. useSyncExternalStore (rather than an effect +
+// setState) is the correct tool for reading a browser-only API that also
+// needs a safe SSR snapshot. Only decides which buttons show; the API
+// enforces who may edit.
+export function PublicTrackActions({ slug, name, isPublished, ownsTrack }: PublicTrackActionsProps) {
+  const holdsEditToken = useSyncExternalStore(
     noSubscription,
     () => Boolean(localStorage.getItem(editTokenStorageKey(slug))),
     () => false
   );
+  const isOwner = ownsTrack || holdsEditToken;
   const bookmarked = useIsBookmarked(slug);
 
   const handleCopyLink = async () => {
@@ -66,7 +69,7 @@ export function PublicTrackActions({ slug, name, isPublished }: PublicTrackActio
   }
 
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <Button
         nativeButton={false}
         // Plain <a>, not next/link -- see "Open editor" above.
@@ -80,6 +83,12 @@ export function PublicTrackActions({ slug, name, isPublished }: PublicTrackActio
         <Copy className="size-4" />
         Copy link
       </Button>
+      {isOwner && (
+        <Button variant="outline" nativeButton={false} render={<a href={`/editor/${slug}`} />} className="gap-1.5">
+          <Pencil className="size-4" />
+          Edit
+        </Button>
+      )}
       <Button
         variant={bookmarked ? "default" : "outline"}
         onClick={handleBookmark}

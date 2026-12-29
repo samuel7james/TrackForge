@@ -5,7 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { safeParseTrackDocument } from "@/modules/track-format/validate";
 import { computeTrackDifficulty } from "@/modules/track-format/auto-difficulty";
 import { generateSlug } from "@/server/slug";
-import { getOrCreateAnonymousId, AUTHOR_ID_COOKIE } from "@/lib/anonymous-id";
+import { getCurrentUser } from "@/lib/auth/session";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { rateLimitKey } from "@/lib/client-ip";
 
@@ -26,10 +26,10 @@ function isUniqueSlugConflict(error: unknown): boolean {
 // time a user hits Save for the first time they may already have built part
 // of a track, so creation captures whatever exists rather than starting blank.
 export async function POST(request: Request) {
-  // Stable per-browser id (PROJECT_PLAN.md §8) -- the same value across every
-  // track this browser creates, not a fresh one per save, so a Phase 19
-  // creator page can actually group tracks by it.
-  const authorId = await getOrCreateAnonymousId(AUTHOR_ID_COOKIE);
+  const user = await getCurrentUser();
+  if (!user) {
+    return NextResponse.json({ error: "Sign in to save this track", code: "NEEDS_ACCOUNT" }, { status: 401 });
+  }
   // This was the one unlimited write in the app: every other mutation route
   // (comments, likes, lap times, name claims) already rate-limits, but track
   // creation -- by far the most expensive row to store -- did not, so a
@@ -37,14 +37,9 @@ export async function POST(request: Request) {
   // The cap is far above real use: creating even two tracks in a session is
   // unusual, since the editor reuses one via PATCH after the first save.
   //
-  // Keyed by origin address, not by authorId: a caller that simply omits
-  // the cookie is handed a brand-new authorId on every single request, so
-  // an id-keyed budget here would have been bypassed by the exact scripted
-  // traffic it exists to stop (measured -- it never triggered at all). The
-  // other mutation routes stay viewerId-keyed on purpose: their rows are
-  // cheap, their limits are tighter, and an address-keyed budget there
-  // would make a household or campus behind one NAT share a comment quota.
-  if (!checkRateLimit(rateLimitKey(request, "track-create", authorId), RATE_LIMIT_WINDOW_MS, RATE_LIMIT_MAX)) {
+  // Keyed by origin address, not by account: accounts are free to make, so
+  // an account-keyed budget could be reset by registering another one.
+  if (!checkRateLimit(rateLimitKey(request, "track-create", user.id), RATE_LIMIT_WINDOW_MS, RATE_LIMIT_MAX)) {
     return NextResponse.json(
       { error: "Too many tracks created — try again in a few minutes." },
       { status: 429 }
@@ -58,6 +53,8 @@ export async function POST(request: Request) {
   }
   const difficulty = computeTrackDifficulty(parsed.data.track.cells);
   const document = { ...parsed.data, meta: { ...parsed.data.meta, difficulty } };
+  // The column is still required, but an owned track is edited by its
+  // account, never by token -- so this is not returned to anyone.
   const editToken = randomBytes(32).toString("hex");
 
   for (let attempt = 0; attempt < MAX_SLUG_ATTEMPTS; attempt++) {
@@ -76,12 +73,13 @@ export async function POST(request: Request) {
           description: document.meta.description,
           tags: document.meta.tags,
           difficulty: document.meta.difficulty,
-          authorId,
+          authorId: user.id,
+          ownerId: user.id,
           editToken,
           document: documentWithSlug,
         },
       });
-      return NextResponse.json({ id: track.id, slug: track.slug, editToken });
+      return NextResponse.json({ id: track.id, slug: track.slug });
     } catch (error) {
       if (isUniqueSlugConflict(error)) continue;
       throw error;

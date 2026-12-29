@@ -36,10 +36,10 @@ function sign(payload: string): string {
   return createHmac("sha256", signingKey()).update(payload).digest("hex");
 }
 
-export function createLapSessionToken(slug: string, viewerId: string): string {
+export function createLapSessionToken(slug: string, userId: string): string {
   const issuedAt = Date.now();
   const nonce = randomBytes(8).toString("hex");
-  const signature = sign(`${slug}|${viewerId}|${issuedAt}|${nonce}`);
+  const signature = sign(`${slug}|${userId}|${issuedAt}|${nonce}`);
   return `${issuedAt}.${nonce}.${signature}`;
 }
 
@@ -49,12 +49,12 @@ export interface LapSessionCheck {
   elapsedMs: number;
 }
 
-// Bound to both the track and the viewer, so a token opened on an easy
-// track (or in someone else's browser) can't be spent on another one.
+// Bound to both the track and the account, so a token opened on an easy
+// track (or under another account) can't be spent on another one.
 export function verifyLapSessionToken(
   token: string | null | undefined,
   slug: string,
-  viewerId: string
+  userId: string
 ): LapSessionCheck {
   const fail = { ok: false, elapsedMs: 0 };
   if (!token) return fail;
@@ -68,7 +68,7 @@ export function verifyLapSessionToken(
 
   let expected: string;
   try {
-    expected = sign(`${slug}|${viewerId}|${issuedAt}|${nonce}`);
+    expected = sign(`${slug}|${userId}|${issuedAt}|${nonce}`);
   } catch {
     // Secret missing in this environment -- fail closed rather than 500.
     return fail;

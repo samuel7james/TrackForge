@@ -9,7 +9,7 @@ interface RouteContext {
 // flow (a visitor hitting Play from /t/[slug]) -- never from the owner's own
 // in-editor testing, so it reflects real external interest (see schema.prisma
 // comment on Track.playCount). No auth to check: anyone can inflate this by
-// spamming the endpoint, same trust model as every other anonymous write in
+// spamming the endpoint, it stays open because driving needs no account in
 // this app (§8) -- acceptable for a simple popularity signal, revisit with
 // rate limiting in Phase 20 if it's ever abused.
 export async function POST(_request: Request, { params }: RouteContext) {

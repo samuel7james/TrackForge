@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { AUTHOR_ID_COOKIE } from "@/lib/anonymous-id";
+import { getCurrentUser } from "@/lib/auth/session";
 import { TrackCard } from "@/modules/track/track-card";
 import { PublicNav } from "@/modules/track/public-nav";
 import { BackButton } from "@/components/ui/back-button";
@@ -9,19 +10,21 @@ interface CreatorPageProps {
   params: Promise<{ authorId: string }>;
 }
 
-// Addressed by authorId, not a login (§8) -- authorId is an unguessable UUID
-// but explicitly not a secret (unlike editToken), so this only ever lists
-// PUBLISHED tracks, same as anyone browsing /discover would see. Never shows
-// drafts here even for the page's own author -- doing that would mean
-// trusting the authorId cookie as a security boundary, which it isn't (it's
-// forgeable client-side, same as any non-httpOnly cookie).
+// Addressed by an account id, or by the browser id of a creator from before
+// accounts. Both are public, not secrets, so this only ever lists PUBLISHED
+// tracks, even for the page's own author -- drafts are on /my-tracks, which
+// checks the session.
 export default async function CreatorPage({ params }: CreatorPageProps) {
   const { authorId } = await params;
   const viewerAuthorId = (await cookies()).get(AUTHOR_ID_COOKIE)?.value;
-  const isOwnPage = viewerAuthorId === authorId;
+  const [account, currentUser] = await Promise.all([
+    prisma.user.findUnique({ where: { id: authorId }, select: { username: true } }),
+    getCurrentUser(),
+  ]);
+  const isOwnPage = currentUser?.id === authorId || viewerAuthorId === authorId;
 
   const tracks = await prisma.track.findMany({
-    where: { authorId, isPublished: true },
+    where: { OR: [{ authorId }, { ownerId: authorId }], isPublished: true },
     orderBy: { createdAt: "desc" },
     select: {
       slug: true,
@@ -44,7 +47,7 @@ export default async function CreatorPage({ params }: CreatorPageProps) {
               TrackForge
             </span>
             <h1 className="text-3xl font-semibold tracking-tight">
-              {isOwnPage ? "Your tracks" : `Tracks by ${authorId.slice(0, 8)}`}
+              {isOwnPage ? "Your tracks" : `Tracks by ${account?.username ?? authorId.slice(0, 8)}`}
             </h1>
           </div>
         </div>

@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { toast } from "sonner";
 import { AnimatePresence, motion } from "framer-motion";
 import { BackButton } from "@/components/ui/back-button";
 import { TrackForgeCanvas } from "@/modules/scene/track-forge-canvas";
 import { EngineMount } from "@/modules/game-engine/engine-mount";
-import { DisplayNameGate } from "@/modules/game-engine/display-name-gate";
-import { getDisplayName, clearDisplayName } from "@/modules/game-engine/display-name-storage";
+import { AuthDialog } from "@/modules/account/auth-dialog";
+import { editTokenStorageKey } from "@/modules/track-format/edit-token-storage";
 import { ModeToggle } from "@/modules/editor/ui/mode-toggle";
 import { Toolbar } from "@/modules/editor/ui/toolbar";
 import { SaveButton } from "@/modules/editor/ui/save-button";
@@ -17,7 +18,7 @@ import { useEditorStore } from "@/store/editor-store";
 import { useTrackStore } from "@/store/track-store";
 import { useCommandStack } from "@/modules/editor/core/command-stack";
 import { useAutosave } from "@/modules/track-format/use-autosave";
-import { useSaveTrack } from "@/modules/track-format/use-save-track";
+import { NeedsAccountError, useSaveTrack } from "@/modules/track-format/use-save-track";
 import { TOOLS } from "@/modules/editor/core/tool-registry";
 import { DAILY_CHALLENGE_SLUG } from "@/lib/daily-challenge-slug";
 import { useIsTouchDevice } from "@/hooks/use-is-touch-device";
@@ -41,6 +42,9 @@ interface TrackEditorProps {
    * holds a valid admin session, letting Save/Publish succeed on this track
    * even without its editToken. Irrelevant for a brand-new track. */
   isAdmin?: boolean;
+  /** Signed-in account, or null. Anyone can build and drive without one. */
+  username: string | null;
+  ownsTrack?: boolean;
 }
 
 // TrackForge's editor UI. Deliberately scoped down in a few ways that are
@@ -49,7 +53,15 @@ interface TrackEditorProps {
 // UndoRedoControls/CommandPalette (TileGridLayer mutates the store directly
 // rather than through useCommandStack, so there's nothing for them to act
 // on yet).
-export function TrackEditor({ slug, document, autoplay, initiallyPublished, isAdmin = false }: TrackEditorProps) {
+export function TrackEditor({
+  slug,
+  document,
+  autoplay,
+  initiallyPublished,
+  isAdmin = false,
+  username: initialUsername,
+  ownsTrack = false,
+}: TrackEditorProps) {
   const mode = useEditorStore((s) => s.mode);
   const setMode = useEditorStore((s) => s.setMode);
   const setActiveToolId = useEditorStore((s) => s.setActiveToolId);
@@ -66,36 +78,48 @@ export function TrackEditor({ slug, document, autoplay, initiallyPublished, isAd
   // brake button (touch-controls-overlay.tsx is also bottom-center).
   const isTouchDevice = useIsTouchDevice();
 
+  // Local rather than straight from the prop: signing in through the dialog
+  // must not reload the page, or an unsaved track would be lost.
+  const [username, setUsername] = useState(initialUsername);
+  const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [hasSaved, setHasSaved] = useState(false);
+  const signInWaiter = useRef<((username: string | null) => void) | null>(null);
+  const finishSignIn = (name: string | null) => {
+    setIsAuthOpen(false);
+    signInWaiter.current?.(name);
+    signInWaiter.current = null;
+  };
+
+  const holdsEditToken = useSyncExternalStore(
+    noSubscription,
+    () => slug !== null && localStorage.getItem(editTokenStorageKey(slug)) !== null,
+    () => false
+  );
+  const canEdit = slug === null || ownsTrack || holdsEditToken || hasSaved;
   // Never autosave the daily challenge: it's generated server-side and the
   // PATCH route refuses it outright, because writing to it would clear the
   // tags that record which IST day it belongs to and cause a fresh random
   // layout mid-day.
-  useAutosave(isAdmin, !isDailyChallenge);
-  const saveTrack = useSaveTrack(isAdmin);
+  useAutosave(!isDailyChallenge && (username !== null ? canEdit || isAdmin : isAdmin && slug !== null));
 
-  // The leaderboard needs a human-readable name per lap-time submission.
-  // useSyncExternalStore reads localStorage safely across SSR (same pattern
-  // as PublicTrackActions' isOwner check); `submittedName` layers on top so
-  // the DisplayNameGate below can unblock Play immediately in the same
-  // session without waiting on a storage-change event that will never fire.
-  const storedDisplayName = useSyncExternalStore(
-    noSubscription,
-    () => getDisplayName(),
-    () => null
-  );
-  const [submittedName, setSubmittedName] = useState<string | null>(null);
-  const displayName = submittedName ?? storedDisplayName;
-
-  // Bumped (rather than read) purely to force a re-render after
-  // clearDisplayName() -- noSubscription above means storedDisplayName only
-  // ever re-reads localStorage when something else causes this component to
-  // render, and clearing a name that was never re-submitted this session
-  // (submittedName already null) wouldn't otherwise trigger one.
-  const [, forceRerender] = useState(0);
-  const handleDisplayNameInvalid = () => {
-    clearDisplayName();
-    setSubmittedName(null);
-    forceRerender((n) => n + 1);
+  // Explicit saves ask for an account when one is missing (or the session
+  // has expired), then carry on with the save that was already requested.
+  // Saving is only offered in edit mode, so the dialog can never interrupt a
+  // race.
+  const save = useSaveTrack();
+  const saveTrack = async () => {
+    try {
+      await save();
+    } catch (error) {
+      if (!(error instanceof NeedsAccountError)) throw error;
+      const name = await new Promise<string | null>((resolve) => {
+        signInWaiter.current = resolve;
+        setIsAuthOpen(true);
+      });
+      if (name === null) throw error;
+      await save();
+    }
+    setHasSaved(true);
   };
 
   // Fresh editor session: load the given document (or keep the store's
@@ -134,18 +158,27 @@ export function TrackEditor({ slug, document, autoplay, initiallyPublished, isAd
     <div className="fixed inset-0">
       {mode === "edit" ? (
         <TrackForgeCanvas />
-      ) : displayName ? (
+      ) : (
         <EngineMount
           key={slug ?? "new"}
           mapCells={cells}
           trackId={slug}
           submitLapTimes={autoplay}
-          displayName={displayName}
-          onDisplayNameInvalid={handleDisplayNameInvalid}
+          username={username}
         />
-      ) : (
-        <DisplayNameGate onSubmit={setSubmittedName} />
       )}
+
+      <AuthDialog
+        open={isAuthOpen}
+        onClose={() => finishSignIn(null)}
+        onSuccess={(name) => {
+          setUsername(name);
+          toast.success(`Signed in as ${name}`, {
+            description: "Laps or tracks from before you had an account? Add them on the Account page.",
+          });
+          finishSignIn(name);
+        }}
+      />
 
       <div className="pointer-events-none absolute inset-0 flex flex-col">
         <header className="pointer-events-auto flex items-center justify-between p-4">
@@ -177,7 +210,6 @@ export function TrackEditor({ slug, document, autoplay, initiallyPublished, isAd
                 <PublishShareButton
                   initiallyPublished={initiallyPublished ?? false}
                   saveTrack={saveTrack}
-                  isAdmin={isAdmin}
                 />
                 <ResetTrackButton />
               </>

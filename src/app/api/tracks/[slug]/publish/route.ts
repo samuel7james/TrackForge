@@ -3,7 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { safeParseTrackDocument } from "@/modules/track-format/validate";
 import { DEFAULT_TRACK_NAME } from "@/modules/track-format/schema";
 import { isAdminSessionValid } from "@/lib/admin-auth";
-import { timingSafeStringEqual } from "@/lib/timing-safe-compare";
+import { getCurrentUser } from "@/lib/auth/session";
+import { canEditTrack } from "@/lib/auth/track-access";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { rateLimitKey } from "@/lib/client-ip";
 
@@ -16,8 +17,8 @@ const RATE_LIMIT_MAX = 30;
 
 // The one place "prevent invalid tracks from being published" (from the
 // project brief) is actually enforced -- the disabled Publish button
-// client-side is only a UX nicety, not a security boundary, in an
-// auth-free system anyone can POST here directly.
+// client-side is only a UX nicety, not a security boundary: anyone can
+// POST here directly.
 //
 // Deliberately minimal for the tile-based format: a finish cell (so
 // LapTimer actually activates -- see its own `enabled` check, the same
@@ -36,20 +37,17 @@ export async function POST(request: Request, { params }: RouteContext) {
   }
 
   const isAdmin = await isAdminSessionValid();
-  const editToken = request.headers.get("x-edit-token");
-  if (!isAdmin && !editToken) {
-    return NextResponse.json({ error: "Missing edit token" }, { status: 401 });
+  const user = await getCurrentUser();
+  if (!isAdmin && !user) {
+    return NextResponse.json({ error: "Sign in to publish this track", code: "NEEDS_ACCOUNT" }, { status: 401 });
   }
 
   const track = await prisma.track.findUnique({ where: { slug } });
   if (!track) {
     return NextResponse.json({ error: "Track not found" }, { status: 404 });
   }
-  // Constant-time, matching the PATCH route -- a plain !== short-circuits on
-  // the first differing byte and leaks, through response timing, how much of
-  // the token was right.
-  if (!isAdmin && !timingSafeStringEqual(track.editToken, editToken ?? "")) {
-    return NextResponse.json({ error: "Invalid edit token" }, { status: 403 });
+  if (!isAdmin && !(user && canEditTrack(track, user.id, request.headers.get("x-edit-token")))) {
+    return NextResponse.json({ error: "You don't have permission to edit this track" }, { status: 403 });
   }
 
   const parsed = safeParseTrackDocument(track.document);

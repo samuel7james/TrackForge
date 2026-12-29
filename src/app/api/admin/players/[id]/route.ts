@@ -6,17 +6,10 @@ interface RouteContext {
   params: Promise<{ id: string }>;
 }
 
-// Deleting a claimed player identity is global (a DisplayName row isn't
-// scoped to any one track), so unlike lap times this stays admin-only --
-// no track owner action for this, even on their own track. Cascades every
-// other row this viewerId/name touches site-wide: lap records, likes
-// (decrementing each liked track's denormalized likeCount to match), and
-// comments posted under this claimed name (Comment has no viewerId column
-// -- see schema.prisma -- so the name is the only link, the same staleness
-// trade-off the schema already accepts for it). Tracks themselves are
-// untouched: authorship is a wholly separate anonymous cookie (authorId)
-// with no stored link to viewerId, so a track's creator can't be
-// conflated with this player identity.
+// Deletes a pre-accounts racer: the name reservation plus every lap, like
+// and comment nobody has claimed. Rows an account has claimed belong to that
+// account and are left alone -- api/admin/users/[id] removes those. Legacy
+// comments never stored an id, so the name is their only link.
 export async function DELETE(_request: Request, { params }: RouteContext) {
   if (!(await isAdminSessionValid())) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -29,7 +22,7 @@ export async function DELETE(_request: Request, { params }: RouteContext) {
   }
 
   const likes = await prisma.like.findMany({
-    where: { viewerId: player.viewerId },
+    where: { viewerId: player.viewerId, userId: null },
     select: { trackId: true },
   });
 
@@ -40,9 +33,9 @@ export async function DELETE(_request: Request, { params }: RouteContext) {
         data: { likeCount: { decrement: 1 } },
       })
     ),
-    prisma.like.deleteMany({ where: { viewerId: player.viewerId } }),
-    prisma.lapRecord.deleteMany({ where: { viewerId: player.viewerId } }),
-    prisma.comment.deleteMany({ where: { displayName: player.name } }),
+    prisma.like.deleteMany({ where: { viewerId: player.viewerId, userId: null } }),
+    prisma.lapRecord.deleteMany({ where: { viewerId: player.viewerId, userId: null } }),
+    prisma.comment.deleteMany({ where: { displayName: player.name, userId: null } }),
     prisma.displayName.delete({ where: { id } }),
   ]);
 

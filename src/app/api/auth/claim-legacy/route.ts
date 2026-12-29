@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { VIEWER_ID_COOKIE } from "@/lib/anonymous-id";
 import { getCurrentUser } from "@/lib/auth/session";
@@ -55,15 +56,61 @@ export async function POST(request: Request) {
     .filter((t) => timingSafeStringEqual(t.editToken, tokens.get(t.slug) ?? ""))
     .map((t) => t.id);
 
-  const unclaimed = { viewerId: viewerId ?? "", userId: null };
-  const [tracks, laps, likes] = await prisma.$transaction([
-    prisma.track.updateMany({
-      where: { id: { in: ownedIds }, ownerId: null },
-      data: { ownerId: user.id },
-    }),
-    prisma.lapRecord.updateMany({ where: unclaimed, data: { userId: user.id } }),
-    prisma.like.updateMany({ where: unclaimed, data: { userId: user.id } }),
-  ]);
+  try {
+    const claimed = await prisma.$transaction(async (tx) => {
+      const tracks = await tx.track.updateMany({
+        where: { id: { in: ownedIds }, ownerId: null },
+        data: { ownerId: user.id },
+      });
+      if (!viewerId) return { tracks: tracks.count, laps: 0, likes: 0 };
+      const unclaimed = { viewerId, userId: null };
 
-  return NextResponse.json({ tracks: tracks.count, laps: laps.count, likes: likes.count });
+      // An account holds one lap and one like per track, so where it already
+      // has its own, the browser's row is merged in rather than moved.
+      const [laps, likes] = await Promise.all([
+        tx.lapRecord.findMany({ where: unclaimed, select: { id: true, trackId: true, timeMs: true } }),
+        tx.like.findMany({ where: unclaimed, select: { id: true, trackId: true } }),
+      ]);
+      const trackIds = [...laps, ...likes].map((row) => row.trackId);
+      const mine = { userId: user.id, trackId: { in: trackIds } };
+      const [myLaps, myLikes] = await Promise.all([
+        tx.lapRecord.findMany({ where: mine, select: { id: true, trackId: true, timeMs: true } }),
+        tx.like.findMany({ where: mine, select: { trackId: true } }),
+      ]);
+
+      // The faster of the two laps wins.
+      const myLapByTrack = new Map(myLaps.map((lap) => [lap.trackId, lap]));
+      const duplicateLaps = laps.filter((lap) => myLapByTrack.has(lap.trackId));
+      for (const lap of duplicateLaps) {
+        const own = myLapByTrack.get(lap.trackId)!;
+        if (lap.timeMs < own.timeMs) {
+          await tx.lapRecord.update({ where: { id: own.id }, data: { timeMs: lap.timeMs } });
+        }
+      }
+      await tx.lapRecord.deleteMany({ where: { id: { in: duplicateLaps.map((lap) => lap.id) } } });
+
+      const likedTracks = new Set(myLikes.map((like) => like.trackId));
+      const duplicateLikes = likes.filter((like) => likedTracks.has(like.trackId));
+      await tx.like.deleteMany({ where: { id: { in: duplicateLikes.map((like) => like.id) } } });
+      await tx.track.updateMany({
+        where: { id: { in: duplicateLikes.map((like) => like.trackId) } },
+        data: { likeCount: { decrement: 1 } },
+      });
+
+      await tx.lapRecord.updateMany({
+        where: unclaimed,
+        data: { userId: user.id, displayName: user.username },
+      });
+      await tx.like.updateMany({ where: unclaimed, data: { userId: user.id } });
+      return { tracks: tracks.count, laps: laps.length, likes: likes.length };
+    });
+    return NextResponse.json(claimed);
+  } catch (error) {
+    // The account set a lap or like on one of these tracks mid-claim, so the
+    // whole claim rolled back. Trying again sees that row and merges it.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && ["P2002", "P2025", "P2034"].includes(error.code)) {
+      return NextResponse.json({ error: "Something changed while adding these. Try again." }, { status: 409 });
+    }
+    throw error;
+  }
 }

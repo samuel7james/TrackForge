@@ -60,6 +60,7 @@ export default async function AdminDashboardPage() {
     players,
     lapStats,
     lapTimes,
+    accounts,
   ] = await Promise.all([
     prisma.track.count(),
     prisma.track.count({ where: { isPublished: true } }),
@@ -77,6 +78,7 @@ export default async function AdminDashboardPage() {
         tags: true,
         difficulty: true,
         authorId: true,
+        owner: { select: { username: true } },
         isPublished: true,
         playCount: true,
         likeCount: true,
@@ -95,28 +97,23 @@ export default async function AdminDashboardPage() {
         track: { select: { slug: true, name: true } },
       },
     }),
-    // Every like site-wide -- no name attached (unlike comments/lap times),
-    // just a viewerId + which track, since that's all a Like row is.
     prisma.like.findMany({
       orderBy: { createdAt: "desc" },
       take: 200,
       select: {
         id: true,
         viewerId: true,
+        user: { select: { username: true } },
         createdAt: true,
         track: { select: { slug: true, name: true } },
       },
     }),
-    // Every claimed racer name -- the closest thing to a "player" identity
-    // in this anonymous, no-accounts app (see schema.prisma's own comment
-    // on DisplayName). Commenters/likers have no persistent identity to
-    // list here at all -- comments are freeform every time, likes are a
-    // bare viewerId with no name attached.
+    // Names claimed before accounts existed, with their unclaimed laps.
     prisma.displayName.findMany({ orderBy: { createdAt: "desc" }, take: 200 }),
     // Per-viewer race count + best time, merged into `players` below by
     // viewerId -- Prisma has no way to join this directly into the
     // findMany above.
-    prisma.lapRecord.groupBy({ by: ["viewerId"], _count: { _all: true }, _min: { timeMs: true } }),
+    prisma.lapRecord.groupBy({ by: ["viewerId"], where: { userId: null }, _count: { _all: true }, _min: { timeMs: true } }),
     // Every lap time site-wide, fastest first -- a flat cross-track view
     // rather than nested under each track/player row, simplest way to see
     // "every lap time" at a glance.
@@ -131,6 +128,16 @@ export default async function AdminDashboardPage() {
         track: { select: { slug: true, name: true } },
       },
     }),
+    prisma.user.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 200,
+      select: {
+        id: true,
+        username: true,
+        createdAt: true,
+        _count: { select: { tracks: true, lapRecords: true, likes: true, comments: true } },
+      },
+    }),
   ]);
 
   const lapStatsByViewer = new Map(lapStats.map((s) => [s.viewerId, s]));
@@ -141,7 +148,7 @@ export default async function AdminDashboardPage() {
     { label: "Total plays", value: playAndLikeTotals._sum.playCount ?? 0 },
     { label: "Likes", value: likeCount },
     { label: "Comments", value: commentCount },
-    { label: "Players", value: players.length },
+    { label: "Accounts", value: accounts.length },
     { label: "Lap records", value: lapRecordCount },
   ];
 
@@ -211,7 +218,7 @@ export default async function AdminDashboardPage() {
                     )}
                   </td>
                   <td className="p-3 font-mono text-xs text-muted-foreground">
-                    {track.authorId.slice(0, 8)}
+                    {track.owner?.username ?? track.authorId.slice(0, 8)}
                   </td>
                   <td className="p-3 text-muted-foreground">
                     {DIFFICULTY_LABELS[track.difficulty] ?? track.difficulty}
@@ -236,7 +243,41 @@ export default async function AdminDashboardPage() {
       </div>
 
       <div className="flex flex-col gap-3">
-        <h2 className="text-sm font-medium text-muted-foreground">Players ({players.length})</h2>
+        <h2 className="text-sm font-medium text-muted-foreground">Accounts ({accounts.length})</h2>
+        <div className="overflow-x-auto rounded-lg border border-border/50">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-border/50 text-xs text-muted-foreground">
+              <tr>
+                <th className="p-3 font-medium">Username</th>
+                <th className="p-3 font-medium">Tracks</th>
+                <th className="p-3 font-medium">Laps</th>
+                <th className="p-3 font-medium">Likes</th>
+                <th className="p-3 font-medium">Comments</th>
+                <th className="p-3 font-medium">Joined</th>
+                <th className="p-3 font-medium">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {accounts.map((account) => (
+                <tr key={account.id} className="border-b border-border/30 last:border-0">
+                  <td className="p-3 font-medium">{account.username}</td>
+                  <td className="p-3 tabular-nums text-muted-foreground">{account._count.tracks}</td>
+                  <td className="p-3 tabular-nums text-muted-foreground">{account._count.lapRecords}</td>
+                  <td className="p-3 tabular-nums text-muted-foreground">{account._count.likes}</td>
+                  <td className="p-3 tabular-nums text-muted-foreground">{account._count.comments}</td>
+                  <td className="p-3 text-muted-foreground">{formatDate(account.createdAt)}</td>
+                  <td className="p-3">
+                    <AdminPlayerActions id={account.id} kind="account" />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-3">
+        <h2 className="text-sm font-medium text-muted-foreground">Players from before accounts ({players.length})</h2>
         <div className="overflow-x-auto rounded-lg border border-border/50">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-border/50 text-xs text-muted-foreground">
@@ -266,7 +307,7 @@ export default async function AdminDashboardPage() {
                     </td>
                     <td className="p-3 text-muted-foreground">{formatDate(player.createdAt)}</td>
                     <td className="p-3">
-                      <AdminPlayerActions id={player.id} />
+                      <AdminPlayerActions id={player.id} kind="player" />
                     </td>
                   </tr>
                 );
@@ -318,7 +359,7 @@ export default async function AdminDashboardPage() {
           <table className="w-full text-left text-sm">
             <thead className="border-b border-border/50 text-xs text-muted-foreground">
               <tr>
-                <th className="p-3 font-medium">Viewer ID</th>
+                <th className="p-3 font-medium">Player</th>
                 <th className="p-3 font-medium">Track</th>
                 <th className="p-3 font-medium">Date</th>
               </tr>
@@ -327,7 +368,7 @@ export default async function AdminDashboardPage() {
               {likes.map((like) => (
                 <tr key={like.id} className="border-b border-border/30 last:border-0">
                   <td className="p-3 font-mono text-xs text-muted-foreground">
-                    {like.viewerId.slice(0, 8)}
+                    {like.user?.username ?? like.viewerId.slice(0, 8)}
                   </td>
                   <td className="p-3">
                     <a href={`/t/${like.track.slug}`} className="hover:underline">

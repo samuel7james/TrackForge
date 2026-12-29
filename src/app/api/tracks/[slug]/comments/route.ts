@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getOrCreateAnonymousId, VIEWER_ID_COOKIE } from "@/lib/anonymous-id";
+import { getCurrentUser } from "@/lib/auth/session";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { rateLimitKey } from "@/lib/client-ip";
 
@@ -10,40 +10,29 @@ interface RouteContext {
 
 const MAX_BODY_LENGTH = 500;
 const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
-const RATE_LIMIT_MAX = 5; // 5 comments per viewerId per 10 minutes
-// Second budget keyed on the network address: the per-viewer limit above is
-// bypassed by dropping the cookie (a fresh viewerId is minted each request),
-// so this bounds comment spam from one machine. Higher than the per-viewer
-// cap so a shared NAT of real commenters isn't unduly squeezed.
+const RATE_LIMIT_MAX = 5; // 5 comments per account per 10 minutes
+// Second budget keyed on the network address, since accounts are free to
+// make. Higher than the per-account cap so a shared NAT of real commenters
+// isn't unduly squeezed.
 const IP_RATE_LIMIT_MAX = 20;
 const CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
-// No accounts (§8), but no anonymous identities either -- a comment's name
-// is the same globally-claimed DisplayName racing uses (see
-// laptimes/route.ts's identical pattern), never a client-submitted string.
-// A viewer with no active claim gets rejected, matching NEEDS_DISPLAY_NAME
-// there, rather than letting them post under an unaccountable made-up name.
+// Signed with the account's username, never a client-submitted name.
 export async function POST(request: Request, { params }: RouteContext) {
   const { slug } = await params;
-  const viewerId = await getOrCreateAnonymousId(VIEWER_ID_COOKIE);
+  const user = await getCurrentUser();
+  if (!user) {
+    return NextResponse.json({ error: "Sign in to comment", code: "NEEDS_ACCOUNT" }, { status: 401 });
+  }
   if (
-    !checkRateLimit(`comment:${viewerId}`, RATE_LIMIT_WINDOW_MS, RATE_LIMIT_MAX) ||
-    !checkRateLimit(rateLimitKey(request, "comment-ip", viewerId), RATE_LIMIT_WINDOW_MS, IP_RATE_LIMIT_MAX)
+    !checkRateLimit(`comment:${user.id}`, RATE_LIMIT_WINDOW_MS, RATE_LIMIT_MAX) ||
+    !checkRateLimit(rateLimitKey(request, "comment-ip", user.id), RATE_LIMIT_WINDOW_MS, IP_RATE_LIMIT_MAX)
   ) {
     return NextResponse.json(
       { error: "Too many comments — try again in a few minutes." },
       { status: 429 }
     );
   }
-
-  const claimed = await prisma.displayName.findUnique({ where: { viewerId } });
-  if (!claimed) {
-    return NextResponse.json(
-      { error: "Claim a display name before commenting", code: "NEEDS_DISPLAY_NAME" },
-      { status: 401 }
-    );
-  }
-  const displayName = claimed.name;
 
   const body = await request.json().catch(() => null);
   const text = typeof body?.body === "string" ? body.body.trim() : "";
@@ -61,7 +50,7 @@ export async function POST(request: Request, { params }: RouteContext) {
   }
 
   const comment = await prisma.comment.create({
-    data: { trackId: track.id, displayName, body: text },
+    data: { trackId: track.id, userId: user.id, displayName: user.username, body: text },
   });
 
   return NextResponse.json({

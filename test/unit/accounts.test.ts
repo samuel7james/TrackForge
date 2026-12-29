@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { usernameKey, validatePassword, validateUsername } from "../../src/lib/auth/username";
 import { hashPassword, verifyPassword } from "../../src/lib/auth/password";
+import { canEditTrack } from "../../src/lib/auth/track-access";
+import { safeNextPath } from "../../src/lib/safe-next-path";
 
 test("usernames: look-alikes share one key", () => {
   assert.equal(usernameKey("Samuel"), usernameKey(" sAMUEL "));
@@ -29,4 +31,19 @@ test("passwords: argon2id round trip, and a missing account never verifies", asy
   assert.equal(await verifyPassword(hashed, "correct horse"), true);
   assert.equal(await verifyPassword(hashed, "wrong horse"), false);
   assert.equal(await verifyPassword(null, "no-such-account"), false);
+});
+
+test("sign-in redirect: stays on this site", () => {
+  assert.equal(safeNextPath("/t/some-track?x=1"), "/t/some-track?x=1");
+  for (const bad of ["https://evil.com", "//evil.com", "/\\evil.com", "/\t/evil.com", "/.//evil.com", "javascript:alert(1)", "t/x", "", undefined, ["/a"]]) {
+    assert.equal(safeNextPath(bad), null, String(bad));
+  }
+});
+
+test("track access: the owner always, the token only while unowned", () => {
+  assert.equal(canEditTrack({ ownerId: "a", editToken: "tok" }, "a", null), true);
+  assert.equal(canEditTrack({ ownerId: "a", editToken: "tok" }, "b", "tok"), false);
+  assert.equal(canEditTrack({ ownerId: null, editToken: "tok" }, "b", "tok"), true);
+  assert.equal(canEditTrack({ ownerId: null, editToken: "tok" }, "b", "bad"), false);
+  assert.equal(canEditTrack({ ownerId: null, editToken: "tok" }, "b", null), false);
 });

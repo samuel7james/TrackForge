@@ -3,7 +3,8 @@ import { prisma } from "@/lib/prisma";
 import { safeParseTrackDocument } from "@/modules/track-format/validate";
 import { computeTrackDifficulty } from "@/modules/track-format/auto-difficulty";
 import { isAdminSessionValid } from "@/lib/admin-auth";
-import { timingSafeStringEqual } from "@/lib/timing-safe-compare";
+import { getCurrentUser } from "@/lib/auth/session";
+import { canEditTrack } from "@/lib/auth/track-access";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { rateLimitKey } from "@/lib/client-ip";
 import { DAILY_CHALLENGE_SLUG } from "@/lib/daily-challenge-slug";
@@ -89,10 +90,8 @@ export async function GET(_request: Request, { params }: RouteContext) {
   });
 }
 
-// Edit-token guarded — the token is a bearer secret returned once at
-// creation and kept client-side (localStorage), never derived from slug/id.
-// A valid admin session bypasses the token entirely, so the admin can fix up
-// any track (not just their own) without ever holding its editToken.
+// Needs a signed-in account that may edit this track (see track-access.ts).
+// A valid admin session bypasses that, so the admin can fix up any track.
 export async function PATCH(request: Request, { params }: RouteContext) {
   const { slug } = await params;
 
@@ -115,9 +114,9 @@ export async function PATCH(request: Request, { params }: RouteContext) {
   }
 
   const isAdmin = await isAdminSessionValid();
-  const editToken = request.headers.get("x-edit-token");
-  if (!isAdmin && !editToken) {
-    return NextResponse.json({ error: "Missing edit token" }, { status: 401 });
+  const user = await getCurrentUser();
+  if (!isAdmin && !user) {
+    return NextResponse.json({ error: "Sign in to save this track", code: "NEEDS_ACCOUNT" }, { status: 401 });
   }
 
   const body = await request.json().catch(() => null);
@@ -136,15 +135,13 @@ export async function PATCH(request: Request, { params }: RouteContext) {
 
   const existing = await prisma.track.findUnique({
     where: { slug },
-    select: { id: true, editToken: true, document: true },
+    select: { id: true, ownerId: true, editToken: true, document: true },
   });
   if (!existing) {
     return NextResponse.json({ error: "Track not found" }, { status: 404 });
   }
-  // Constant-time -- a plain !== short-circuits on the first wrong byte, so
-  // response timing would leak how much of the token was correct.
-  if (!isAdmin && !timingSafeStringEqual(existing.editToken, editToken ?? "")) {
-    return NextResponse.json({ error: "Invalid edit token" }, { status: 403 });
+  if (!isAdmin && !(user && canEditTrack(existing, user.id, request.headers.get("x-edit-token")))) {
+    return NextResponse.json({ error: "You don't have permission to edit this track" }, { status: 403 });
   }
 
   // Rate-limit AFTER authorization, and key it on the caller (network

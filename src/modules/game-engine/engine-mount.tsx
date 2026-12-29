@@ -20,8 +20,8 @@ export interface EngineMountProps {
   /** Forwarded to createEngine -- see EngineOptions for the anti-inflation
    * reasoning behind gating this on "real play" only. */
   submitLapTimes?: boolean;
-  displayName?: string | null;
-  onDisplayNameInvalid?: () => void;
+  /** Signed-in account, or null for a guest. */
+  username?: string | null;
 }
 
 // Owns a <canvas> and the vendored engine's whole imperative lifecycle --
@@ -35,8 +35,7 @@ export function EngineMount({
   mapCells = null,
   trackId = null,
   submitLapTimes = false,
-  displayName = null,
-  onDisplayNameInvalid,
+  username = null,
 }: EngineMountProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const handleRef = useRef<EngineHandle | null>(null);
@@ -55,8 +54,7 @@ export function EngineMount({
       mapCells,
       trackId,
       submitLapTimes,
-      displayName,
-      onDisplayNameInvalid,
+      username,
       // Read here, not from the isTouchDevice hook above: this effect runs
       // once, and the hook's first value is the hydration-safe `false`, so
       // capturing it raced the update that corrects it -- measurably, the
