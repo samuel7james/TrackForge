@@ -513,6 +513,21 @@ export async function createEngine(options: EngineOptions): Promise<EngineHandle
     });
   }
 
+  // A refused lap used to fail without a word, leaving the driver to find it
+  // missing from the track page later. One fixed id, so repeated failures
+  // update a single toast instead of stacking up during the race.
+  function warnLapNotSaved(reason?: string) {
+    if (disposed) return;
+    toast.error("That lap wasn't saved to the leaderboard", {
+      ...toastOptions,
+      id: "lap-not-saved",
+      description:
+        lapSessionToken && reason
+          ? reason
+          : "The leaderboard couldn't be reached. Reload the race to try again.",
+    });
+  }
+
   // Shows a guest where their lap would have ranked. First lap of the
   // session, then only when they beat it, so it doesn't nag every lap.
   let guestBestMs = Infinity;
@@ -555,10 +570,11 @@ export async function createEngine(options: EngineOptions): Promise<EngineHandle
           body: JSON.stringify({ timeMs, sessionToken: lapSessionToken }),
         })
           .then(async (res) => {
-            const data = await res.json();
+            const data = await res.json().catch(() => null);
             if (!res.ok) {
               // Signed out since the race began (here or by an expired session).
               if (data?.code === "NEEDS_ACCOUNT") inviteToSignIn("You're signed out, so that lap wasn't saved");
+              else warnLapNotSaved(data?.error);
               return;
             }
             // Only on a response the server actually accepted -- this is
@@ -571,9 +587,7 @@ export async function createEngine(options: EngineOptions): Promise<EngineHandle
               toast.success("New personal best — leaderboard updated", toastOptions);
             }
           })
-          .catch(() => {
-            // Silent -- a failed leaderboard submission shouldn't interrupt the drive.
-          });
+          .catch(() => warnLapNotSaved());
       }
     }
 
