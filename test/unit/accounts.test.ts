@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { usernameKey, validatePassword, validateUsername } from "../../src/lib/auth/username";
+import { validateEmail } from "../../src/lib/auth/email";
 import { hashPassword, verifyPassword } from "../../src/lib/auth/password";
 import { canEditTrack } from "../../src/lib/auth/track-access";
 import { safeNextPath } from "../../src/lib/safe-next-path";
@@ -15,6 +16,13 @@ test("usernames: trims, and rejects empty, long, invisible and reserved names", 
   assert.deepEqual(validateUsername("  Sam R  "), { username: "Sam R" });
   for (const bad of ["", "   ", "a".repeat(41), "a\u0000b", "sam\u200Buel", "a\u202Eb", "System", "ADMIN", null, 5]) {
     assert.ok("error" in validateUsername(bad), JSON.stringify(bad));
+  }
+});
+
+test("emails: normalized, and nothing that isn't one address", () => {
+  assert.deepEqual(validateEmail("  Sam@Example.COM "), { email: "sam@example.com" });
+  for (const bad of ["", "sam", "sam@host", "a@b.c, d@e.f", "a@b.c\nBcc: d@e.f", "Sam <a@b.c>", "a\u0000@b.co", `${"a".repeat(250)}@b.co`, null, ["a@b.co"]]) {
+    assert.ok("error" in validateEmail(bad), JSON.stringify(bad));
   }
 });
 

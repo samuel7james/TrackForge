@@ -5,13 +5,15 @@
 //
 //   docker compose up -d
 //   DATABASE_URL=... DATABASE_URL_UNPOOLED=... ADMIN_USERNAME=audit ADMIN_PASSWORD=audit-local-pw \
-//     ADMIN_SESSION_SECRET=<32+ chars> npx next build && npx next start -p 3100
+//     ADMIN_SESSION_SECRET=<32+ chars> RESEND_API_KEY=x EMAIL_FROM=a@example.com \
+//     RESEND_BASE_URL=http://localhost:3199 npx next build && npx next start -p 3100
 //   DATABASE_URL=... BASE_URL=http://localhost:3100 node test/integration.mjs
 //
 // Exit code is non-zero if any check fails. Each check maps to a finding ID
 // from the Phase 1 audit and asserts the fixed behaviour (and, where noted,
 // the behaviour that was broken before the fix).
 import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
 import { PrismaClient } from "@prisma/client";
 
 // Rows from before accounts can't be created over HTTP any more, so those
@@ -299,6 +301,70 @@ const count = () => Promise.all([db.like.count(), db.lapRecord.count(), db.comme
   const again = await post("/api/auth/claim-legacy", body, `${thief}; ${viewer}`);
   check("CLAIM", "claimed rows can't move to another account", again.status === 200 && Object.values(again.json).every((n) => n === 0));
   check("CLAIM", "an old edit token stops working once the track is owned", (await patch(thief, late)).status === 403);
+}
+
+// Password reset. This plays the email provider and reads the links it's sent.
+{
+  const inbox = [];
+  const provider = createServer((q, r) => {
+    let raw = "";
+    q.on("data", (d) => (raw += d)).on("end", () => { inbox.push(JSON.parse(raw)); r.end("{}"); });
+  });
+  await new Promise((r) => provider.listen(3199, r));
+  const mail = async (n) => {
+    for (let i = 0; i < 40 && inbox.length < n; i++) await new Promise((r) => setTimeout(r, 100));
+    return inbox[n - 1];
+  };
+  const tokenIn = (m) => m?.text.match(/#([0-9a-f]{64})/)?.[1];
+  const username = "forgot-" + T;
+  const email = `forgot-${T}@example.com`;
+  const reg = await post("/api/auth/register", { username, password, email: email.toUpperCase() });
+  const laptop = sessionOf(reg);
+  const first = await mail(1);
+  const userRow = () => db.user.findUnique({ where: { username } });
+  check("RESET", "signing up with an email sends a confirmation to it", reg.json.emailPending === true && first?.to[0] === email && Boolean(tokenIn(first)));
+  check("RESET", "the address isn't attached until confirmed", (await userRow()).email === null);
+  const early = await post("/api/auth/forgot-password", { email });
+  await new Promise((r) => setTimeout(r, 500));
+  check("RESET", "an unconfirmed address gets no reset link, and the answer doesn't say so", early.status === 200 && inbox.length === 1);
+  check("RESET", "a confirm link can't reset a password", (await post("/api/auth/reset-password", { token: tokenIn(first), password: "another-password" })).status === 400);
+  check("RESET", "confirming attaches it", (await post("/api/auth/email/confirm", { token: tokenIn(first) })).status === 200 && (await userRow()).email === email);
+  check("RESET", "a confirm link works once", (await post("/api/auth/email/confirm", { token: tokenIn(first) })).status === 400);
+
+  const forgot = await post("/api/auth/forgot-password", { email }, "", { "x-forwarded-host": "evil.example" });
+  const sent = await mail(2);
+  const token = tokenIn(sent);
+  check("RESET", "a known address answers exactly like an unknown one", forgot.status === 200 && forgot.text === early.text);
+  check("RESET", "the link points at the configured site, not a forged host", Boolean(token) && !sent.text.includes("evil.example"));
+  check("RESET", "only a hash of the token is stored", (await db.emailToken.count({ where: { tokenHash: token } })) === 0);
+  check("RESET", "a weak new password is refused and keeps the link", (await post("/api/auth/reset-password", { token, password: "short" })).status === 400);
+  const fresh = "brand-new-password";
+  const resets = await Promise.all([1, 2, 3].map(() => post("/api/auth/reset-password", { token, password: fresh })));
+  const won = resets.filter((r) => r.status === 200);
+  check("RESET", "a reset link works exactly once, even at the same moment", won.length === 1 && resets.every((r) => [200, 400].includes(r.status)));
+  check("RESET", "it signs you in here and out everywhere else", (await signedIn(sessionOf(won[0]))) && !(await signedIn(laptop)));
+  check("RESET", "the new password works and the old one doesn't",
+    (await post("/api/auth/login", { username, password: fresh })).status === 200 && (await post("/api/auth/login", { username, password })).status === 401);
+
+  await post("/api/auth/forgot-password", { email });
+  const expired = tokenIn(await mail(3));
+  await db.emailToken.updateMany({ where: { email }, data: { expiresAt: new Date(0) } });
+  check("RESET", "an expired link is refused", (await post("/api/auth/reset-password", { token: expired, password: fresh })).status === 400);
+
+  const other = await signUp("other-email-" + T);
+  check("RESET", "changing the email needs the password", (await post("/api/auth/email", { email, password: "wrong-password" }, other)).status === 403);
+  check("RESET", "and an account", (await post("/api/auth/email", { email, password })).status === 401);
+  await post("/api/auth/email", { email, password }, other);
+  check("RESET", "one email can't back two accounts", (await post("/api/auth/email/confirm", { token: tokenIn(await mail(4)) })).status === 409);
+  check("RESET", "malformed bodies are a 400, not a 500",
+    (await Promise.all([post("/api/auth/reset-password", { token: { a: 1 }, password: fresh }), post("/api/auth/email/confirm", null), post("/api/auth/forgot-password", { email: ["x"] })])).every((r) => r.status === 400));
+  const flood = inbox.length;
+  for (let i = 0; i < 8; i++) await post("/api/auth/forgot-password", { email });
+  await new Promise((r) => setTimeout(r, 1000));
+  check("RESET", "one inbox can't be flooded", inbox.length - flood <= 5);
+  const page = await req("GET", `/creator/${(await userRow()).id}`);
+  check("RESET", "the email never appears on public pages", !page.text.includes(email));
+  provider.close();
 }
 
 // Admin removal, when the test run knows the admin login.

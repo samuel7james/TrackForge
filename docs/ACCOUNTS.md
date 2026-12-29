@@ -3,10 +3,10 @@
 **This document is written to be handed to a coding agent.** Point Claude Code at
 this file and it should be able to start work without further context.
 
-Status: **phases 0–3 implemented; phase 3 was explicitly approved.** The parts
+Status: **phases 0–3 and 6 implemented; phase 3 was explicitly approved.** The parts
 of phase 4 that the cutover needs are done too: session-based reads, My tracks
-by owner, and admin account removal. Still open: `/racer/[username]`, phase 5
-(dropping the old columns) and phase 6 (email).
+by owner, and admin account removal. Still open: `/racer/[username]` and
+phase 5 (dropping the old columns).
 
 Where the implementation deliberately differs from the plan below:
 
@@ -28,8 +28,10 @@ Where the implementation deliberately differs from the plan below:
 - **Account rows store `viewerId = "account:<id>"`** until phase 5 drops the
   column, which is still NOT NULL.
 - **The admin edits by admin session**, as before, with no account needed.
-- **Publishing does not require an email**, because phase 6 does not exist yet.
-- **No `email` column yet.** It arrives with Phase 6, which can verify it.
+- **Publishing does not require an email.** It stays optional everywhere.
+- **`User.email` is only set once confirmed.** An unconfirmed address lives on
+  its `EmailToken` and can't reset anything, so a typo never lets a stranger in.
+  Accounts without a confirmed email can't recover a lost password.
 - `getCurrentUser()` lives in `lib/auth/session.ts`; `requireUser()` and a separate
   `current-user.ts` were not needed yet.
 
@@ -486,7 +488,8 @@ admin dashboard no longer hand-joins on `viewerId`.
 
 ### Phase 6 — email
 
-- [ ] Email verification and password reset via Resend or Postmark
+- [x] Email verification and password reset via Resend (`RESEND_API_KEY`,
+      `EMAIL_FROM`; see `.env.example`)
 
 Not optional long-term — see §9.1.
 

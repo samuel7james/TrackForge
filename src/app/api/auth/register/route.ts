@@ -1,14 +1,17 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { VIEWER_ID_COOKIE } from "@/lib/anonymous-id";
+import { validateEmail } from "@/lib/auth/email";
+import { sendEmailLink } from "@/lib/auth/email-token";
 import { hashPassword } from "@/lib/auth/password";
 import { startSession } from "@/lib/auth/session";
 import { usernameKey, validatePassword, validateUsername } from "@/lib/auth/username";
 import { rateLimitKey } from "@/lib/client-ip";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { isSameOriginRequest } from "@/lib/same-origin";
+import { isEmailConfigured } from "@/lib/send-email";
 
 const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
 // Faking a second identity used to mean clearing cookies; now it's a form
@@ -32,6 +35,9 @@ export async function POST(request: Request) {
   const pass = validatePassword(body?.password);
   if ("error" in pass) return NextResponse.json(pass, { status: 400 });
   const { username } = name;
+  // Optional. Not saved on the account until its owner opens the link.
+  const recovery = body?.email ? validateEmail(body.email) : null;
+  if (recovery && "error" in recovery) return NextResponse.json(recovery, { status: 400 });
 
   // Racer names claimed before accounts existed stay reserved for the
   // browser that claimed them; its viewer cookie is the proof. Compared
@@ -66,5 +72,7 @@ export async function POST(request: Request) {
   }
 
   await startSession(userId);
-  return NextResponse.json({ username });
+  const emailPending = recovery !== null && isEmailConfigured();
+  if (emailPending) after(() => sendEmailLink({ id: userId, username }, "confirm", recovery.email));
+  return NextResponse.json({ username, emailPending });
 }

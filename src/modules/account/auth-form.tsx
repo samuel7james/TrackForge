@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { MAX_EMAIL_LENGTH } from "@/lib/auth/email";
 import { MAX_PASSWORD_LENGTH, MAX_USERNAME_LENGTH, MIN_PASSWORD_LENGTH } from "@/lib/auth/username";
 
 export type AuthMode = "login" | "register";
@@ -22,6 +23,7 @@ export function AuthForm({
 }) {
   const [username, setUsername] = useState(defaultUsername);
   const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const isRegister = mode === "register";
 
@@ -33,13 +35,14 @@ export function AuthForm({
       const res = await fetch(`/api/auth/${mode}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, email: isRegister ? email : undefined }),
       });
       const body = await res.json().catch(() => null);
       if (!res.ok) {
         toast.error(body?.error ?? "Something went wrong");
         return;
       }
+      if (body.emailPending) toast.success("Check your inbox to confirm your email");
       onSuccess(body.username);
     } catch {
       toast.error("Couldn't reach the server");
@@ -80,11 +83,36 @@ export function AuthForm({
         />
         {isRegister && (
           <p className="text-xs text-muted-foreground">
-            At least {MIN_PASSWORD_LENGTH} characters. There&apos;s no password reset yet, so save it
-            somewhere safe.
+            At least {MIN_PASSWORD_LENGTH} characters.
           </p>
         )}
+        {!isRegister && (
+          // A new tab, because the editor's dialog sits over an unsaved track.
+          <a
+            href="/forgot-password"
+            target="_blank"
+            className="w-fit text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+          >
+            Forgot password?
+          </a>
+        )}
       </div>
+      {isRegister && (
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="email">Email (optional)</Label>
+          <Input
+            id="email"
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            autoComplete="email"
+            maxLength={MAX_EMAIL_LENGTH}
+          />
+          <p className="text-xs text-muted-foreground">
+            Only used to reset a forgotten password. Without it, a lost password can&apos;t be recovered.
+          </p>
+        </div>
+      )}
       <Button type="submit" disabled={isSubmitting}>
         {isSubmitting ? "One moment…" : isRegister ? "Create account" : "Sign in"}
       </Button>

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { AuthCard } from "./auth-card";
 import { AuthForm, type AuthMode } from "./auth-form";
 
 export function AuthPage({
@@ -16,11 +17,7 @@ export function AuthPage({
   const isRegister = mode === "register";
   const query = next ? `?next=${encodeURIComponent(next)}` : "";
   return (
-    <div className="flex flex-1 items-center justify-center px-6 py-16">
-      <div className="flex w-full max-w-sm flex-col gap-4 rounded-2xl border border-border/50 bg-card/80 p-6 shadow-lg">
-        <h1 className="text-lg font-semibold tracking-tight">
-          {isRegister ? "Create your account" : "Sign in"}
-        </h1>
+    <AuthCard title={isRegister ? "Create your account" : "Sign in"}>
         <AuthForm
           mode={mode}
           defaultUsername={defaultUsername}
@@ -36,7 +33,6 @@ export function AuthPage({
             {isRegister ? "Sign in" : "Create an account"}
           </Link>
         </p>
-      </div>
-    </div>
+    </AuthCard>
   );
 }

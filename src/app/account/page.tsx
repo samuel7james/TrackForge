@@ -6,6 +6,7 @@ import { VIEWER_ID_COOKIE } from "@/lib/anonymous-id";
 import { getCurrentUser } from "@/lib/auth/session";
 import { prisma } from "@/lib/prisma";
 import { ClaimBrowserData, SignOutButton } from "@/modules/account/account-actions";
+import { RecoveryEmail } from "@/modules/account/email-forms";
 import { PublicNav } from "@/modules/track/public-nav";
 
 export const metadata: Metadata = { title: "Account — TrackForge" };
@@ -15,13 +16,19 @@ export default async function AccountPage() {
   if (!user) redirect("/login");
 
   const viewerId = (await cookies()).get(VIEWER_ID_COOKIE)?.value ?? "";
-  const [laps, tracks, likes, browserLaps, browserLikes, racer] = await Promise.all([
+  const [laps, tracks, likes, browserLaps, browserLikes, racer, account, pending] = await Promise.all([
     prisma.lapRecord.count({ where: { userId: user.id } }),
     prisma.track.count({ where: { ownerId: user.id } }),
     prisma.like.count({ where: { userId: user.id } }),
     prisma.lapRecord.count({ where: { viewerId, userId: null } }),
     prisma.like.count({ where: { viewerId, userId: null } }),
     prisma.displayName.findUnique({ where: { viewerId }, select: { name: true } }),
+    prisma.user.findUnique({ where: { id: user.id }, select: { email: true } }),
+    prisma.emailToken.findFirst({
+      where: { userId: user.id, purpose: "confirm", expiresAt: { gt: new Date() } },
+      orderBy: { createdAt: "desc" },
+      select: { email: true },
+    }),
   ]);
 
   return (
@@ -48,6 +55,10 @@ export default async function AccountPage() {
       <section className="flex flex-col gap-3">
         <h2 className="text-lg font-semibold tracking-tight">From this browser</h2>
         <ClaimBrowserData racerName={racer?.name ?? null} laps={browserLaps} likes={browserLikes} />
+      </section>
+      <section className="flex flex-col gap-3">
+        <h2 className="text-lg font-semibold tracking-tight">Password reset email</h2>
+        <RecoveryEmail email={account?.email ?? null} pending={pending?.email ?? null} />
       </section>
       <div>
         <SignOutButton />

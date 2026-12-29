@@ -16,53 +16,53 @@ datasource db {
 }
 
 model Track {
-  id          String   @id @default(cuid())
-  slug        String   @unique
+  id          String @id @default(cuid())
+  slug        String @unique
   name        String
-  description String   @default("")
+  description String @default("")
 
   // Groups tracks on a creator page. Historically a per-browser cookie id;
   // since accounts, the creating account's id. Public either way (it is in
   // creator URLs), so never proof of ownership -- that is ownerId.
-  authorId    String
-  editToken   String
+  authorId  String
+  editToken String
 
   // The account that owns this track, once someone has proved ownership by
   // presenting its editToken (see api/auth/claim-legacy). Null for every
   // track nobody has claimed. SetNull, not Cascade: deleting an account must
   // never delete a published track other people race on.
-  ownerId     String?
-  owner       User?    @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  ownerId String?
+  owner   User?   @relation(fields: [ownerId], references: [id], onDelete: SetNull)
 
   // The current TrackDocument (see modules/track-format/schema.ts). Validated with Zod
   // at every read/write boundary — Prisma only guarantees it's valid JSON, not a valid document.
-  document    Json
+  document Json
 
-  isPublished Boolean  @default(false)
+  isPublished Boolean @default(false)
 
   // Discovery (Phase 17). playCount increments once per visitor Play from the
   // public track page (see api/tracks/[slug]/play) -- not incremented for the
   // owner's own in-editor test plays, so it reflects real external interest.
-  playCount   Int      @default(0)
-  tags        String[] @default([])
+  playCount Int      @default(0)
+  tags      String[] @default([])
 
   // Denormalized from Like rows (Phase 18), same reasoning as playCount --
   // cheap to sort/index on, kept in sync inside the like-toggle transaction.
-  likeCount   Int      @default(0)
+  likeCount Int @default(0)
 
   // Denormalized from document.meta.difficulty, same reasoning/pattern as
   // name/description/tags below (kept in sync in the PATCH route) -- added
   // so Discover/creator-page cards can select just this instead of the
   // entire (unbounded) `document` JSON blob just to show one word per card.
-  difficulty  String   @default("beginner")
+  difficulty String @default("beginner")
 
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  versions    TrackVersion[]
-  likes       Like[]
-  comments    Comment[]
-  lapRecords  LapRecord[]
+  versions   TrackVersion[]
+  likes      Like[]
+  comments   Comment[]
+  lapRecords LapRecord[]
 
   @@index([authorId])
   @@index([ownerId])
@@ -212,17 +212,37 @@ model User {
   // impersonating "Samuel", and what login looks up.
   usernameKey  String   @unique
   passwordHash String
+  // Lowercase, optional, private. Only ever set once a link sent to it was
+  // opened, because whoever reads this inbox can reset the password.
+  email        String?  @unique
   createdAt    DateTime @default(now())
 
-  sessions   Session[]
-  tracks     Track[]
-  lapRecords LapRecord[]
-  likes      Like[]
-  comments   Comment[]
+  sessions    Session[]
+  emailTokens EmailToken[]
+  tracks      Track[]
+  lapRecords  LapRecord[]
+  likes       Like[]
+  comments    Comment[]
 }
 
 // Database-backed, unlike the admin's stateless cookie: with many users, a
 // logout or a stolen cookie has to be revocable one session at a time.
+// A link emailed to someone: "confirm" sets User.email to `email`, "reset"
+// allows one new password. Rows are deleted as they're used.
+model EmailToken {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose   String
+  email     String
+  // SHA-256 of the token in the link, for the same reason as Session's.
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
 model Session {
   id        String   @id @default(cuid())
   userId    String
