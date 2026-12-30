@@ -623,7 +623,7 @@ export async function createEngine(options: EngineOptions): Promise<EngineHandle
     // that clamp exists to keep physics stable across a stall, but it also
     // caps how slow a frame can *look*, which would hide the exact
     // stuttering this needs to see.
-    quality.update(timer.getDelta());
+    quality.update(timer.getDelta(), controls.frozen);
 
     const input = controls.update();
 
@@ -693,7 +693,11 @@ export async function createEngine(options: EngineOptions): Promise<EngineHandle
   // first laps smooth. It also means the QualityManager's early samples
   // measure rendering rather than compilation, so it stops mistaking
   // compile stalls for a slow GPU and demoting on the strength of them.
-  await renderer.compileAsync(scene, cam.camera);
+  //
+  // Phones start without shadows and may turn them on once measured, so
+  // both sets of shaders are built for them.
+  if (mobileMode) await quality.prewarm(cam.camera);
+  else await renderer.compileAsync(scene, cam.camera);
 
   // Compiling is awaited, so the component can have unmounted meanwhile.
   // Only the loop is withheld -- the fully-formed handle is still returned,

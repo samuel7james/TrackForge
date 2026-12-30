@@ -32,6 +32,12 @@ const FPS_PROMOTE = 58;
  * a hitch, and dawdling through them stretches those hitches across the
  * opening laps instead of getting them over with. */
 const PROMOTE_STREAK = 2;
+/** On phones, climbing is done while the car waits for "GO", in shorter
+ * samples so it fits inside the countdown. A step taken there is invisible;
+ * the same step as the car pulls away is a stutter. */
+const HELD_SAMPLE_SECONDS = 0.5;
+/** And none are taken for this long after "GO". */
+const LAUNCH_SECONDS = 4;
 
 const DPR_STEP = 0.25;
 const DPR_MIN = 0.75;
@@ -78,6 +84,8 @@ export class QualityManager {
    * the loop starts (see engine-core) -- the frames being skipped here are
    * no longer the worst ones. */
   private warmup = 1;
+  private readonly climbsWhileHeld: boolean;
+  private launchRemaining = 0;
 
   constructor(options: {
     renderer: THREE.WebGLRenderer;
@@ -94,6 +102,7 @@ export class QualityManager {
     this.dirLight = options.dirLight;
     this.scene = options.scene;
     this.maxDpr = options.maxDpr;
+    this.climbsWhileHeld = options.startLow;
 
     this.dpr = options.startLow ? estimateStartDpr(options.maxDpr) : options.maxDpr;
     this.shadowsEnabled = !options.startLow;
@@ -113,14 +122,35 @@ export class QualityManager {
     this.renderer.shadowMap.enabled = enabled;
     this.dirLight.castShadow = enabled;
     // Whether a material samples the shadow map is baked into its compiled
-    // program, so every one of them has to be rebuilt for the change to
-    // show up. Costs a hitch on the frame it happens, which is why this
-    // fires at most a couple of times a session rather than per frame.
+    // program, so every one of them has to switch programs for the change to
+    // show up. Building those is a long stall unless prewarm() already has.
     this.scene.traverse((object) => {
       const material = (object as THREE.Mesh).material;
       if (!material) return;
       for (const m of Array.isArray(material) ? material : [material]) m.needsUpdate = true;
     });
+  }
+
+  /** Draws one frame with shadows and one without, so the shaders for both,
+   * the shadow map, and every texture and mesh on the track are on the GPU
+   * before the race. Turning shadows on is then free of the long stall it
+   * otherwise costs. Meant to run behind the loading screen. */
+  async prewarm(camera: THREE.Camera) {
+    const culled: THREE.Object3D[] = [];
+    this.scene.traverse((object) => {
+      if (object.frustumCulled) culled.push(object);
+    });
+    const initial = this.shadowsEnabled;
+    for (const object of culled) object.frustumCulled = false;
+    try {
+      for (const shadows of [!initial, initial]) {
+        this.setShadows(shadows);
+        await this.renderer.compileAsync(this.scene, camera);
+        this.renderer.render(this.scene, camera);
+      }
+    } finally {
+      for (const object of culled) object.frustumCulled = true;
+    }
   }
 
   // Rotating a phone tears down and reallocates the drawing buffer, and
@@ -139,11 +169,16 @@ export class QualityManager {
     this.applyDpr();
   }
 
-  /** Called once per rendered frame; acts at most once per second. */
-  update(dt: number) {
+  /** Called once per rendered frame; acts at most once per sample. `held` is
+   * true while the car waits for "GO". */
+  update(dt: number, held: boolean) {
+    const climbingNow = held && this.climbsWhileHeld;
+    if (climbingNow) this.launchRemaining = LAUNCH_SECONDS;
+    else this.launchRemaining = Math.max(0, this.launchRemaining - dt);
+
     this.frames++;
     this.elapsed += dt;
-    if (this.elapsed < 1) return;
+    if (this.elapsed < (climbingNow ? HELD_SAMPLE_SECONDS : 1)) return;
 
     const fps = this.frames / this.elapsed;
     this.frames = 0;
@@ -173,8 +208,10 @@ export class QualityManager {
       return;
     }
 
+    if (!climbingNow && this.launchRemaining > 0) return;
+
     this.goodStreak++;
-    if (this.goodStreak < PROMOTE_STREAK) return;
+    if (this.goodStreak < (climbingNow ? 1 : PROMOTE_STREAK)) return;
     this.goodStreak = 0;
 
     // Climb back in the reverse order it fell: resolution up to native
