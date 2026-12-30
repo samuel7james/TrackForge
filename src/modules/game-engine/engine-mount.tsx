@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 import { useIsTouchDevice, detectTouchDevice } from "@/hooks/use-is-touch-device";
 import { createEngine, type EngineHandle } from "./engine-core";
 import type { Cell } from "./track";
+import { FullscreenButton } from "./fullscreen-button";
 import { HudOverlay } from "./hud-overlay";
 import { SessionStatsPanel } from "./session-stats-panel";
 import { TouchControlsOverlay } from "./touch-controls-overlay";
@@ -134,6 +135,7 @@ export function EngineMount({
               vehicleQuaternion={handle.vehicleQuaternion}
             />
           )}
+          <FullscreenButton />
           <RotateDeviceHint />
           <StartCountdown controls={handle.controls} />
           <TuningPanel />
